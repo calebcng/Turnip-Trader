@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Turnip Price Prophet — ACNH Stalk Market Calculator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+  if (typeof Chart === "undefined") {
+    document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"><\/script>');
+  }
+</script>
+<style>
+  :root{
+    --paper:#FAF3E4;
+    --paper-deep:#F1E7CE;
+    --card:#FFFFFF;
+    --ink:#3A3226;
+    --ink-soft:#7A6D59;
+    --ink-faint:#A79A85;
+    --leaf:#4F7A3B;
+    --leaf-deep:#375827;
+    --leaf-tint:#E7F0DE;
+    --purple:#9B6FB0;
+    --purple-deep:#6E4A82;
+    --purple-tint:#F1E8F5;
+    --gold:#E0A93A;
+    --gold-deep:#A8781F;
+    --gold-tint:#FBF0DA;
+    --danger:#C1543A;
+    --danger-deep:#8E3B26;
+    --danger-tint:#F8E7E1;
+    --line:#E4D6B8;
+    --shadow: 0 2px 0 rgba(58,50,38,0.06), 0 10px 24px -14px rgba(58,50,38,0.35);
+    --radius: 18px;
+  }
+  *{box-sizing:border-box;}
+  html{-webkit-text-size-adjust:100%;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 500px at 50% -120px, #fffdf7 0%, var(--paper) 55%),
+      var(--paper);
+    color:var(--ink);
+    font-family:'Nunito Sans', system-ui, sans-serif;
+    line-height:1.45;
+    padding-bottom:96px;
+  }
+  a{color:var(--purple-deep);}
+  h1,h2,h3{font-family:'Fredoka', system-ui, sans-serif; margin:0;}
+  .mono{font-family:'JetBrains Mono', ui-monospace, monospace;}
+
+  /* ---------- Hero ---------- */
+  .hero{
+    padding:44px 20px 28px;
+    text-align:center;
+    position:relative;
+    overflow:hidden;
+  }
+  .hero-inner{max-width:640px; margin:0 auto; position:relative; z-index:1;}
+  .eyebrow{
+    display:inline-flex; align-items:center; gap:8px;
+    font-family:'JetBrains Mono', monospace;
+    font-size:12.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--leaf-deep);
+    background:var(--leaf-tint);
+    border:1px solid #d7e6cb;
+    padding:6px 14px; border-radius:999px;
+  }
+  .hero h1{
+    font-size:clamp(32px, 6vw, 46px);
+    margin:16px 0 10px;
+    color:var(--purple-deep);
+    letter-spacing:-0.01em;
+  }
+  .hero p{color:var(--ink-soft); font-size:16px; max-width:480px; margin:0 auto;}
+  .turnip-row{display:flex; justify-content:center; gap:10px; margin-top:18px; opacity:.9;}
+  .turnip-row svg{width:26px; height:30px;}
+
+  /* ---------- Layout ---------- */
+  main{max-width:760px; margin:0 auto; padding:0 16px; display:flex; flex-direction:column; gap:18px;}
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    box-shadow:var(--shadow);
+    padding:22px 22px 24px;
+  }
+  .card h2{font-size:19px; color:var(--ink); margin-bottom:4px;}
+  .card .sub{color:var(--ink-soft); font-size:13.5px; margin-bottom:16px;}
+  .card-head{display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap;}
+
+  /* ---------- Setup form ---------- */
+  .field-row{display:flex; gap:16px; flex-wrap:wrap; margin-top:12px;}
+  .field-row:first-of-type{margin-top:0;}
+  label.field{
+    display:flex; flex-direction:column; gap:6px;
+    font-size:13.5px; font-weight:700; color:var(--ink-soft);
+    flex:1 1 200px;
+  }
+  input[type=number], select{
+    font-family:'JetBrains Mono', monospace;
+    font-size:16px; font-weight:600; color:var(--ink);
+    border:1.5px solid var(--line);
+    border-radius:10px;
+    padding:10px 12px;
+    background:#FFFDF8;
+    transition:border-color .15s, box-shadow .15s;
+  }
+  select{font-family:'Nunito Sans', sans-serif; font-weight:700;}
+  input[type=number]:focus, select:focus{
+    outline:none; border-color:var(--purple); box-shadow:0 0 0 3px var(--purple-tint);
+  }
+  input[type=number]::placeholder{color:var(--ink-faint); font-weight:500;}
+  .checkbox-field{
+    display:flex; align-items:center; gap:9px;
+    font-size:13.5px; font-weight:700; color:var(--ink-soft);
+    flex:1 1 220px;
+    padding-top:22px;
+  }
+  .checkbox-field input{width:18px; height:18px; accent-color:var(--purple);}
+  .hint{font-size:12px; color:var(--ink-faint); font-weight:500; margin-top:2px;}
+
+  /* ---------- Ledger grid ---------- */
+  .ledger-grid{
+    display:grid;
+    grid-template-columns:repeat(6, 1fr);
+    gap:8px;
+  }
+  .ledger-day{display:flex; flex-direction:column; gap:6px;}
+  .ledger-day-label{
+    text-align:center; font-size:12px; font-weight:800; color:var(--purple-deep);
+    text-transform:uppercase; letter-spacing:.03em;
+  }
+  .ledger-cell{position:relative;}
+  .ledger-cell input{width:100%; text-align:center; padding:8px 4px;}
+  .ledger-cell .slot-tag{
+    display:block; text-align:center; font-size:10px; font-weight:700; color:var(--ink-faint);
+    margin-bottom:3px; letter-spacing:.05em;
+  }
+  .ledger-cell.today input{border-color:var(--gold); box-shadow:0 0 0 3px var(--gold-tint);}
+  .ledger-cell.today .slot-tag{color:var(--gold-deep);}
+
+  /* ---------- Pattern bars ---------- */
+  .pattern-row{
+    display:flex; align-items:center; gap:12px;
+    padding:11px 0;
+    border-bottom:1px solid var(--line);
+  }
+  .pattern-row:last-child{border-bottom:none;}
+  .pattern-swatch{width:11px; height:11px; border-radius:3px; flex:none;}
+  .pattern-info{flex:1; min-width:0;}
+  .pattern-name-line{display:flex; justify-content:space-between; gap:8px; font-weight:800; font-size:14.5px;}
+  .pattern-pct{font-family:'JetBrains Mono', monospace;}
+  .pattern-desc{font-size:12.5px; color:var(--ink-soft); margin-top:2px;}
+  .pattern-bar-track{height:7px; border-radius:99px; background:var(--paper-deep); margin-top:7px; overflow:hidden;}
+  .pattern-bar-fill{height:100%; border-radius:99px; transition:width .5s ease;}
+  .empty-note{color:var(--ink-soft); font-size:14px; padding:6px 0;}
+
+  /* ---------- Chart ---------- */
+  .chart-wrap{position:relative; height:280px; margin-top:6px;}
+  .chart-legend{
+    display:flex; flex-wrap:wrap; gap:14px; margin-top:14px; font-size:12px; color:var(--ink-soft);
+  }
+  .chart-legend span{display:inline-flex; align-items:center; gap:6px;}
+  .chart-legend i{width:14px; height:3px; border-radius:2px; display:inline-block;}
+
+  /* ---------- Best time ---------- */
+  .best-time-hero{
+    display:flex; align-items:center; gap:16px;
+    background:linear-gradient(135deg, var(--purple-tint), var(--gold-tint));
+    border:1px solid #ecdcc2;
+    border-radius:14px;
+    padding:16px 18px;
+  }
+  .best-time-hero .icon{font-size:30px; flex:none;}
+  .best-time-hero .day{font-family:'Fredoka'; font-size:19px; color:var(--purple-deep); font-weight:600;}
+  .best-time-hero .value{font-size:13.5px; color:var(--ink-soft); margin-top:2px;}
+  .best-time-hero .value b{color:var(--ink); font-family:'JetBrains Mono', monospace;}
+  .best-case-note{font-size:13px; color:var(--ink-soft); margin-top:12px;}
+  .best-case-note b{color:var(--gold-deep); font-family:'JetBrains Mono', monospace;}
+
+  /* ---------- Actions bar ---------- */
+  .actions-bar{
+    position:fixed; left:0; right:0; bottom:0;
+    display:flex; justify-content:center; gap:10px;
+    padding:14px 16px calc(14px + env(safe-area-inset-bottom));
+    background:linear-gradient(to top, var(--paper) 60%, rgba(250,243,228,0));
+  }
+  .actions-bar-inner{
+    display:flex; gap:10px; background:var(--card); border:1px solid var(--line);
+    border-radius:99px; padding:6px; box-shadow:var(--shadow);
+  }
+  button{
+    font-family:'Nunito Sans', sans-serif; font-weight:800; font-size:14px;
+    border:none; border-radius:99px; padding:11px 20px; cursor:pointer;
+    display:inline-flex; align-items:center; gap:7px;
+    transition:transform .1s ease, background .15s;
+  }
+  button:active{transform:scale(.96);}
+  button:focus-visible{outline:2px solid var(--purple-deep); outline-offset:2px;}
+  .btn-primary{background:var(--leaf); color:#fff;}
+  .btn-primary:hover{background:var(--leaf-deep);}
+  .btn-danger{background:transparent; color:var(--danger-deep);}
+  .btn-danger:hover{background:var(--danger-tint);}
+  .toast{
+    position:fixed; left:50%; bottom:78px; transform:translateX(-50%) translateY(8px);
+    background:var(--ink); color:#fffdf7; font-size:13px; font-weight:700;
+    padding:9px 16px; border-radius:99px; opacity:0; pointer-events:none;
+    transition:opacity .2s ease, transform .2s ease;
+  }
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(0);}
+
+  footer.credit{
+    text-align:center; color:var(--ink-faint); font-size:12px; padding:6px 16px 0;
+    max-width:600px; margin:6px auto 0;
+  }
+
+  @media (max-width:560px){
+    .ledger-grid{grid-template-columns:repeat(3,1fr); grid-auto-flow:row;}
+    .hero{padding:34px 16px 22px;}
+    .card{padding:18px 16px 20px;}
+  }
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none !important;}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <span class="eyebrow">🌱 Nook's Cranny Ledger</span>
+    <h1>Turnip Price Prophet</h1>
+    <p>Log this week's prices to see which stalk market pattern you're likely riding, and exactly when to cash out.</p>
+  </div>
+</header>
+
+<main>
+
+  <section class="card" id="setupCard">
+    <h2>This week's setup</h2>
+    <p class="sub">Pattern odds get sharper the more you tell us.</p>
+    <div class="field-row">
+      <label class="field">
+        Last week's pattern
+        <select id="lastPattern">
+          <option value="">Unknown</option>
+          <option value="0">Fluctuating</option>
+          <option value="1">Large Spike</option>
+          <option value="2">Decreasing</option>
+          <option value="3">Small Spike</option>
+        </select>
+      </label>
+      <label class="field">
+        Buy price (per turnip, Sunday)
+        <input type="number" id="buyPrice" min="1" max="9999" inputmode="numeric" placeholder="e.g. 102">
+      </label>
+    </div>
+    <div class="field-row">
+      <label class="checkbox-field">
+        <input type="checkbox" id="firstTime">
+        First time buying turnips on this island
+      </label>
+    </div>
+    <p class="hint" id="firstTimeHint" style="display:none;">First-time islands are always forced into Small Spike, and Nook's Cranny secretly uses a randomized base price instead of what you paid Daisy Mae — treat these numbers as a rough guide only.</p>
+  </section>
+
+  <section class="card">
+    <h2>Sell prices — Nook's Cranny</h2>
+    <p class="sub">Leave a cell blank if you haven't checked yet.</p>
+    <div class="ledger-grid" id="ledgerGrid"></div>
+  </section>
+
+  <section class="card" id="resultsCard">
+    <h2>Pattern odds</h2>
+    <p class="sub">Every pattern with better than zero odds, ranked by likelihood.</p>
+    <div id="patternBars"></div>
+  </section>
+
+  <section class="card">
+    <h2>Price outlook</h2>
+    <p class="sub">Actual prices you've logged, plus the projected range for what's left of the week.</p>
+    <div class="chart-wrap"><canvas id="priceChart"></canvas></div>
+    <div class="chart-legend">
+      <span><i style="background:var(--ink-faint);"></i>Buy price</span>
+      <span><i style="background:var(--purple-deep);"></i>Actual price</span>
+      <span><i style="background:var(--gold-deep); border-bottom:2px dashed var(--gold-deep); height:0;"></i>Likely</span>
+      <span><i style="background:rgba(155,114,176,.30);"></i>Min–max range</span>
+    </div>
+  </section>
+
+  <section class="card" id="bestTimeCard">
+    <h2>Best day &amp; time to sell</h2>
+    <p class="sub">Based on today's data and the time you have left this week.</p>
+    <div id="bestTimeContent"></div>
+  </section>
+
+</main>
+
+<footer class="credit">Predictions are estimates from the community-reverse-engineered pattern algorithm — actual Nook's Cranny prices can still surprise you. Not affiliated with Nintendo.</footer>
+
+<div class="actions-bar">
+  <div class="actions-bar-inner">
+    <button class="btn-primary" id="shareBtn">🔗 Copy share link</button>
+    <button class="btn-danger" id="clearBtn">🗑️ Clear all data</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================================================
+   CONSTANTS
+   ============================================================ */
+const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat"];
+const HALF = ["AM","PM"];
+const SLOT_LABELS = [];
+DAYS.forEach(d => HALF.forEach(h => SLOT_LABELS.push(d+" "+h)));
+const CHART_LABELS = ["Buy", ...SLOT_LABELS];
+
+const PATTERN_NAMES = ["Fluctuating","Large Spike","Decreasing","Small Spike"];
+const PATTERN_DESC = [
+  "Bounces up and down all week — moderate, repeatable small profits.",
+  "One huge spike (up to 6×) sometime Monday PM through Saturday PM. The jackpot.",
+  "Drops steadily all week from Monday. Sell early, or cut your losses.",
+  "One modest spike (up to ~2×) sometime this week."
+];
+const PATTERN_COLOR = ["#9B6FB0", "#A8781F", "#C1543A", "#4F7A3B"];
+const PATTERN_COLOR_TINT = ["#F1E8F5", "#FBF0DA", "#F8E7E1", "#E7F0DE"];
+
+// Row i = last week's pattern -> probability of this week's pattern [0,1,2,3]
+const TRANSITION = [
+  [0.20, 0.30, 0.15, 0.35],
+  [0.50, 0.05, 0.20, 0.25],
+  [0.25, 0.45, 0.05, 0.25],
+  [0.45, 0.25, 0.15, 0.15],
+];
+const STATIONARY = [0.3463, 0.2474, 0.1476, 0.2588];
+
+const STORAGE_KEY = "acnh-turnip-prophet-v1";
+
+/* ============================================================
+   STATE
+   ============================================================ */
+let state = {
+  lastPattern: "",     // "" | "0".."3"
+  firstTime: false,
+  buyPrice: null,
+  prices: new Array(12).fill(null),
+};
+
+function loadState(){
+  try{
+    const params = new URLSearchParams(location.search);
+    if(params.has("data")){
+      const decoded = JSON.parse(decodeURIComponent(escape(atob(params.get("data")))));
+      applyDecoded(decoded);
+      saveState();
+      return;
+    }
+  }catch(e){ /* ignore malformed share link */ }
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(raw){ applyDecoded(JSON.parse(raw)); }
+  }catch(e){ /* ignore */ }
+}
+function applyDecoded(d){
+  if(!d) return;
+  state.lastPattern = (d.lastPattern===0||d.lastPattern) ? String(d.lastPattern) : "";
+  state.firstTime = !!d.firstTime;
+  state.buyPrice = (typeof d.buyPrice === "number") ? d.buyPrice : null;
+  state.prices = Array.isArray(d.prices) && d.prices.length===12
+    ? d.prices.map(v => (typeof v === "number" ? v : null))
+    : new Array(12).fill(null);
+}
+function saveState(){
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+}
+
+/* ============================================================
+   PATTERN ENGINE
+   Reverse-engineered turnip price rules (Ninji / community docs).
+   Prices = intCeil(rate * buyPrice). We track rate as an interval
+   [lo, hi] per half-day slot, narrowing it wherever we have an
+   observed sell price, and propagating uncertainty forward through
+   decreasing chains.
+   ============================================================ */
+function intCeil(x){ return Math.ceil(x - 1e-9); }
+
+function clampObs(lo, hi, idx, obs, base){
+  if(obs[idx] == null) return {lo, hi, factor:1};
+  const obsLo = (obs[idx]-1)/base;
+  const obsHi = obs[idx]/base;
+  const nLo = Math.max(lo, obsLo);
+  const nHi = Math.min(hi, obsHi);
+  if(nLo > nHi) return null;
+  const priorWidth = hi - lo;
+  // Floor the effective overlap at one price-tick's worth of rate so that an
+  // observation landing exactly on a pattern's boundary (a measure-zero
+  // coincidence) doesn't zero out an otherwise well-fitting pattern.
+  const newWidth = Math.max(nHi - nLo, 1/base);
+  const factor = priorWidth > 0 ? Math.min(1, newWidth/priorWidth) : 1;
+  return {lo:nLo, hi:nHi, factor};
+}
+
+// A chain of `length` half-days starting at startIdx where rate decreases
+// each step by a random amount in [decLo, decHi].
+function chainSegment(startIdx, length, startLo, startHi, decLo, decHi, obs, base){
+  let lo = startLo, hi = startHi;
+  let ranges = [];
+  let likelihood = 1;
+  for(let k=0; k<length; k++){
+    const idx = startIdx + k;
+    if(k>0){ const nlo = lo - decHi, nhi = hi - decLo; lo = nlo; hi = nhi; }
+    if(lo > hi) return null;
+    const c = clampObs(lo, hi, idx, obs, base);
+    if(!c) return null;
+    likelihood *= c.factor;
+    lo = c.lo; hi = c.hi;
+    ranges.push({idx, lo, hi});
+  }
+  return {ranges, likelihood};
+}
+
+// A single half-day whose rate is independently uniform in [rlo, rhi].
+function independentSegment(idx, rlo, rhi, obs, base){
+  const c = clampObs(rlo, rhi, idx, obs, base);
+  if(!c) return null;
+  return {idx, lo:c.lo, hi:c.hi, likelihood:c.factor};
+}
+
+// Pattern 2 — Constantly decreasing.
+function configsPattern2(obs, base){
+  const seg = chainSegment(0, 12, 0.85, 0.90, 0.03, 0.05, obs, base);
+  if(!seg) return [];
+  const ranges = new Array(12);
+  seg.ranges.forEach(r => ranges[r.idx] = {lo:r.lo, hi:r.hi});
+  return [{priorWeight:1, likelihood:seg.likelihood, ranges}];
+}
+
+// Pattern 1 — Large Spike.
+function configsPattern1(obs, base){
+  const starts = [1,2,3,4,5,6,7];
+  const configs = [];
+  const spikeShape = [[0.9,1.4],[1.4,2.0],[2.0,6.0],[1.4,2.0],[0.9,1.4]];
+  for(const p of starts){
+    const ranges = new Array(12);
+    let likelihood = 1, ok = true;
+    if(p > 0){
+      const dec = chainSegment(0, p, 0.85, 0.90, 0.03, 0.05, obs, base);
+      if(!dec) continue;
+      dec.ranges.forEach(r => ranges[r.idx] = {lo:r.lo, hi:r.hi});
+      likelihood *= dec.likelihood;
+    }
+    for(let k=0; k<5 && ok; k++){
+      const seg = independentSegment(p+k, spikeShape[k][0], spikeShape[k][1], obs, base);
+      if(!seg){ ok=false; break; }
+      ranges[p+k] = {lo:seg.lo, hi:seg.hi};
+      likelihood *= seg.likelihood;
+    }
+    if(!ok) continue;
+    for(let idx = p+5; idx < 12 && ok; idx++){
+      const seg = independentSegment(idx, 0.4, 0.9, obs, base);
+      if(!seg){ ok=false; break; }
+      ranges[idx] = {lo:seg.lo, hi:seg.hi};
+      likelihood *= seg.likelihood;
+    }
+    if(!ok) continue;
+    configs.push({priorWeight: 1/starts.length, likelihood, ranges});
+  }
+  return configs;
+}
+
+// Pattern 3 — Small Spike.
+function configsPattern3(obs, base){
+  const starts = [0,1,2,3,4,5,6,7];
+  const configs = [];
+  const spikeShape = [[0.9,1.4],[0.9,1.4],[1.4,2.0],[1.4,2.0],[1.4,2.0]];
+  for(const p of starts){
+    const ranges = new Array(12);
+    let likelihood = 1, ok = true;
+    if(p > 0){
+      const dec = chainSegment(0, p, 0.4, 0.9, 0.03, 0.05, obs, base);
+      if(!dec) continue;
+      dec.ranges.forEach(r => ranges[r.idx] = {lo:r.lo, hi:r.hi});
+      likelihood *= dec.likelihood;
+    }
+    for(let k=0; k<5 && ok; k++){
+      const seg = independentSegment(p+k, spikeShape[k][0], spikeShape[k][1], obs, base);
+      if(!seg){ ok=false; break; }
+      ranges[p+k] = {lo:seg.lo, hi:seg.hi};
+      likelihood *= seg.likelihood;
+    }
+    if(!ok) continue;
+    if(p+5 < 12){
+      const dec2 = chainSegment(p+5, 12-(p+5), 0.4, 0.9, 0.03, 0.05, obs, base);
+      if(!dec2) continue;
+      dec2.ranges.forEach(r => ranges[r.idx] = {lo:r.lo, hi:r.hi});
+      likelihood *= dec2.likelihood;
+    }
+    configs.push({priorWeight: 1/starts.length, likelihood, ranges});
+  }
+  return configs;
+}
+
+// Pattern 0 — Fluctuating (two decreasing dips, lengths 2 and 3).
+function configsPattern0(obs, base){
+  const rawConfigs = [];
+  const orders = [[2,3],[3,2]];
+  for(const [len1, len2] of orders){
+    for(let s1=0; s1<=12-len1; s1++){
+      const e1 = s1+len1;
+      for(let s2=0; s2<=12-len2; s2++){
+        const e2 = s2+len2;
+        const gapOk = (s2 >= e1+1) || (s1 >= e2+1);
+        if(!gapOk) continue;
+        const d1 = chainSegment(s1, len1, 0.6, 0.8, 0.04, 0.10, obs, base);
+        if(!d1) continue;
+        const d2 = chainSegment(s2, len2, 0.6, 0.8, 0.04, 0.10, obs, base);
+        if(!d2) continue;
+        const ranges = new Array(12);
+        let likelihood = d1.likelihood * d2.likelihood;
+        d1.ranges.forEach(r => ranges[r.idx] = {lo:r.lo, hi:r.hi});
+        d2.ranges.forEach(r => ranges[r.idx] = {lo:r.lo, hi:r.hi});
+        let ok = true;
+        for(let idx=0; idx<12; idx++){
+          if(ranges[idx]) continue;
+          const seg = independentSegment(idx, 0.9, 1.4, obs, base);
+          if(!seg){ ok=false; break; }
+          ranges[idx] = {lo:seg.lo, hi:seg.hi};
+          likelihood *= seg.likelihood;
+        }
+        if(!ok) continue;
+        rawConfigs.push({likelihood, ranges});
+      }
+    }
+  }
+  const n = rawConfigs.length || 1;
+  return rawConfigs.map(c => ({priorWeight: 1/n, likelihood: c.likelihood, ranges: c.ranges}));
+}
+
+const CONFIG_GENERATORS = [configsPattern0, configsPattern1, configsPattern2, configsPattern3];
+
+function getPatternPriors(lastPattern, firstTime){
+  if(firstTime) return [0,0,0,1];
+  if(lastPattern === "" || lastPattern == null) return STATIONARY.slice();
+  return TRANSITION[Number(lastPattern)].slice();
+}
+
+function computePosterior(buyPrice, obs, lastPattern, firstTime){
+  const priors = getPatternPriors(lastPattern, firstTime);
+  const results = [];
+  for(let p=0; p<4; p++){
+    if(priors[p] === 0){ results.push({pattern:p, prob:0, rawWeight:0, configs:[]}); continue; }
+    const configs = CONFIG_GENERATORS[p](obs, buyPrice);
+    const Lp = configs.reduce((s,c) => s + c.priorWeight*c.likelihood, 0);
+    results.push({pattern:p, rawWeight: priors[p]*Lp, configs});
+  }
+  const total = results.reduce((s,r) => s + r.rawWeight, 0);
+  results.forEach(r => { r.prob = total>0 ? r.rawWeight/total : 0; });
+  return results;
+}
+
+function buildOutlook(results, buyPrice, obs){
+  const active = results.filter(r => r.prob > 0 && r.configs.length > 0);
+  const slotMin = new Array(12).fill(null);
+  const slotMax = new Array(12).fill(null);
+  const slotLikely = new Array(12).fill(null);
+  for(let idx=0; idx<12; idx++){
+    if(obs[idx] != null) continue;
+    let mn = Infinity, mx = -Infinity, weightedSum = 0, weightTotal = 0;
+    for(const r of active){
+      let cfgWeightTotal = 0, cfgExpSum = 0, patMin = Infinity, patMax = -Infinity;
+      for(const c of r.configs){
+        const rr = c.ranges[idx];
+        if(!rr) continue;
+        const w = c.priorWeight * c.likelihood;
+        if(w <= 0) continue;
+        const mid = (rr.lo + rr.hi)/2;
+        const priceLo = Math.max(1, intCeil(rr.lo*buyPrice));
+        const priceHi = Math.max(1, intCeil(rr.hi*buyPrice));
+        const priceMid = Math.max(1, Math.round(mid*buyPrice));
+        patMin = Math.min(patMin, priceLo);
+        patMax = Math.max(patMax, priceHi);
+        cfgExpSum += w*priceMid;
+        cfgWeightTotal += w;
+      }
+      if(cfgWeightTotal <= 0) continue;
+      mn = Math.min(mn, patMin);
+      mx = Math.max(mx, patMax);
+      weightedSum += r.prob * (cfgExpSum/cfgWeightTotal);
+      weightTotal += r.prob;
+    }
+    if(weightTotal > 0){
+      slotMin[idx] = mn;
+      slotMax[idx] = mx;
+      slotLikely[idx] = Math.round(weightedSum/weightTotal);
+    }
+  }
+  return {slotMin, slotMax, slotLikely};
+}
+
+/* ============================================================
+   RENDERING
+   ============================================================ */
+let chart = null;
+
+function turnipSVG(color){
+  return '<svg viewBox="0 0 24 28" fill="none" xmlns="http://www.w3.org/2000/svg">'
+    + '<path d="M12 10c4.5 0 7.5 4.2 7.5 9.2C19.5 23.6 16 27 12 27s-7.5-3.4-7.5-7.8C4.5 14.2 7.5 10 12 10Z" fill="#F4EFE4" stroke="'+color+'" stroke-width="1.4"/>'
+    + '<path d="M12 10c-1.6-2.4-1-5.6.8-7.6.6 2.2 2.6 3 4 2.6-.4 2.6-2.6 4.6-4.8 5" fill="'+color+'"/>'
+    + '<path d="M10.5 3.6C9 4.6 8.4 6.6 9 8.6c-1.8-.4-3-2-3-4 1.6-.8 3.2-1 4.5-1Z" fill="#4F7A3B"/>'
+    + '</svg>';
+}
+
+function todaySlotIndex(){
+  const now = new Date();
+  const day = now.getDay(); // 0=Sun..6=Sat
+  if(day === 0) return -1;
+  const dayIdx = day - 1; // Mon=0..Sat=5
+  const half = now.getHours() < 12 ? 0 : 1;
+  return dayIdx*2 + half;
+}
+
+function buildLedger(){
+  const grid = document.getElementById("ledgerGrid");
+  grid.innerHTML = "";
+  const todayIdx = todaySlotIndex();
+  DAYS.forEach((day, dayIdx) => {
+    const col = document.createElement("div");
+    col.className = "ledger-day";
+    const label = document.createElement("div");
+    label.className = "ledger-day-label";
+    label.textContent = day;
+    col.appendChild(label);
+    HALF.forEach((half, halfIdx) => {
+      const idx = dayIdx*2 + halfIdx;
+      const cell = document.createElement("div");
+      cell.className = "ledger-cell" + (idx === todayIdx ? " today" : "");
+      const tag = document.createElement("span");
+      tag.className = "slot-tag";
+      tag.textContent = half + (idx === todayIdx ? " · today" : "");
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = "0"; input.max = "9999"; input.inputMode = "numeric";
+      input.placeholder = "—";
+      input.dataset.idx = idx;
+      input.value = state.prices[idx] != null ? state.prices[idx] : "";
+      input.addEventListener("input", onPriceInput);
+      cell.appendChild(tag);
+      cell.appendChild(input);
+      col.appendChild(cell);
+    });
+    grid.appendChild(col);
+  });
+}
+
+function renderPatternBars(results){
+  const wrap = document.getElementById("patternBars");
+  if(!state.buyPrice){
+    wrap.innerHTML = '<p class="empty-note">Enter your buy price to see pattern odds.</p>';
+    return;
+  }
+  const active = results.filter(r => r.prob > 0.0001).sort((a,b) => b.prob - a.prob);
+  if(active.length === 0){
+    wrap.innerHTML = '<p class="empty-note">These prices don\'t match any known pattern yet — double check your entries.</p>';
+    return;
+  }
+  wrap.innerHTML = active.map(r => {
+    const pct = (r.prob*100);
+    const pctLabel = pct < 1 && pct > 0 ? "<1%" : Math.round(pct)+"%";
+    return '<div class="pattern-row">'
+      + '<div class="pattern-swatch" style="background:'+PATTERN_COLOR[r.pattern]+'"></div>'
+      + '<div class="pattern-info">'
+      +   '<div class="pattern-name-line"><span>'+PATTERN_NAMES[r.pattern]+'</span><span class="pattern-pct">'+pctLabel+'</span></div>'
+      +   '<div class="pattern-desc">'+PATTERN_DESC[r.pattern]+'</div>'
+      +   '<div class="pattern-bar-track"><div class="pattern-bar-fill" style="width:'+pct+'%; background:'+PATTERN_COLOR[r.pattern]+'"></div></div>'
+      + '</div>'
+    + '</div>';
+  }).join("");
+}
+
+function renderChart(results, outlook){
+  const canvas = document.getElementById("priceChart");
+  if(!state.buyPrice){
+    if(chart){ chart.destroy(); chart = null; }
+    return;
+  }
+  if(typeof Chart === "undefined"){
+    canvas.parentElement.innerHTML = '<p class="empty-note">Chart library failed to load — check your internet connection and reload the page.</p>';
+    return;
+  }
+  const buy = state.buyPrice;
+  const actual = [buy, ...state.prices.map(v => v)];
+  const likely = [buy, ...outlook.slotLikely.map((v,i) => state.prices[i]!=null ? null : v)];
+  const rMax = [buy, ...outlook.slotMax.map((v,i) => state.prices[i]!=null ? null : v)];
+  const rMin = [buy, ...outlook.slotMin.map((v,i) => state.prices[i]!=null ? null : v)];
+  const buyLine = new Array(13).fill(buy);
+
+  const data = {
+    labels: CHART_LABELS,
+    datasets: [
+      {
+        label: "Range max", data: rMax, borderColor: "rgba(155,114,176,.35)",
+        backgroundColor: "rgba(155,114,176,.16)", borderWidth: 1, borderDash:[3,3],
+        pointRadius: 0, fill: "+1", tension: .15, spanGaps:false,
+      },
+      {
+        label: "Range min", data: rMin, borderColor: "rgba(155,114,176,.35)",
+        borderWidth: 1, borderDash:[3,3], pointRadius: 0, fill: false, tension:.15, spanGaps:false,
+      },
+      {
+        label: "Likely", data: likely, borderColor: "#A8781F", borderWidth: 2,
+        borderDash:[6,4], pointRadius: 0, fill:false, tension:.15, spanGaps:false,
+      },
+      {
+        label: "Buy price", data: buyLine, borderColor: "#A79A85", borderWidth: 1.5,
+        borderDash:[2,4], pointRadius: 0, fill:false,
+      },
+      {
+        label: "Actual price", data: actual, borderColor: "#6E4A82", backgroundColor:"#6E4A82",
+        borderWidth: 2.5, pointRadius: 3.5, pointBackgroundColor:"#6E4A82", fill:false,
+        spanGaps:false, tension:0,
+      },
+    ]
+  };
+  const options = {
+    responsive:true, maintainAspectRatio:false,
+    interaction:{mode:"index", intersect:false},
+    plugins:{
+      legend:{display:false},
+      tooltip:{
+        callbacks:{
+          label: (ctx) => ctx.dataset.label + ": " + (ctx.parsed.y==null ? "—" : ctx.parsed.y+" Bells")
+        }
+      }
+    },
+    scales:{
+      y:{ beginAtZero:true, ticks:{ callback:(v)=>v+"" }, grid:{color:"#EFE6D0"} },
+      x:{ grid:{display:false}, ticks:{ font:{size:10.5} } }
+    }
+  };
+  if(chart){ chart.data = data; chart.options = options; chart.update(); }
+  else { chart = new Chart(canvas.getContext("2d"), {type:"line", data, options}); }
+}
+
+function renderBestTime(results, outlook){
+  const wrap = document.getElementById("bestTimeContent");
+  if(!state.buyPrice){
+    wrap.innerHTML = '<p class="empty-note">Enter your buy price to get a recommendation.</p>';
+    return;
+  }
+  const remaining = [];
+  for(let i=0;i<12;i++) if(state.prices[i]==null) remaining.push(i);
+  if(remaining.length === 0){
+    let bestIdx=-1, bestVal=-Infinity;
+    state.prices.forEach((v,i) => { if(v!=null && v>bestVal){ bestVal=v; bestIdx=i; } });
+    wrap.innerHTML = bestIdx>=0
+      ? '<p class="empty-note">All 12 slots are logged. Your best price this week was <b class="mono">'+bestVal+' Bells</b> on '+SLOT_LABELS[bestIdx]+'.</p>'
+      : '<p class="empty-note">Log a price to get started.</p>';
+    return;
+  }
+  let bestIdx=-1, bestVal=-Infinity;
+  remaining.forEach(i => { if(outlook.slotLikely[i]!=null && outlook.slotLikely[i]>bestVal){ bestVal=outlook.slotLikely[i]; bestIdx=i; } });
+  let bestCaseIdx=-1, bestCaseVal=-Infinity;
+  remaining.forEach(i => { if(outlook.slotMax[i]!=null && outlook.slotMax[i]>bestCaseVal){ bestCaseVal=outlook.slotMax[i]; bestCaseIdx=i; } });
+
+  if(bestIdx === -1){
+    wrap.innerHTML = '<p class="empty-note">Not enough data yet to project the rest of the week.</p>';
+    return;
+  }
+  wrap.innerHTML =
+    '<div class="best-time-hero">'
+      + '<div class="icon">📈</div>'
+      + '<div><div class="day">'+SLOT_LABELS[bestIdx]+'</div>'
+      + '<div class="value">Expected around <b>'+bestVal+' Bells</b> — the strongest projected sell window right now.</div></div>'
+    + '</div>'
+    + (bestCaseIdx>=0 ? '<p class="best-case-note">Best-case scenario: if the odds break your way, '+SLOT_LABELS[bestCaseIdx]+' could reach up to <b>'+bestCaseVal+' Bells</b>.</p>' : '');
+}
+
+function recomputeAndRender(){
+  document.getElementById("firstTimeHint").style.display = state.firstTime ? "block" : "none";
+  if(!state.buyPrice){
+    renderPatternBars([]);
+    renderChart([], {slotMin:[],slotMax:[],slotLikely:[]});
+    renderBestTime([], {slotMin:[],slotMax:[],slotLikely:[]});
+    return;
+  }
+  const results = computePosterior(state.buyPrice, state.prices, state.lastPattern, state.firstTime);
+  const outlook = buildOutlook(results, state.buyPrice, state.prices);
+  renderPatternBars(results);
+  renderChart(results, outlook);
+  renderBestTime(results, outlook);
+}
+
+/* ============================================================
+   EVENTS
+   ============================================================ */
+function onPriceInput(e){
+  const idx = Number(e.target.dataset.idx);
+  const v = e.target.value;
+  state.prices[idx] = v === "" ? null : Math.max(0, Math.round(Number(v)));
+  saveState();
+  recomputeAndRender();
+}
+
+function showToast(msg){
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(showToast._h);
+  showToast._h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+function initControls(){
+  const lastPatternEl = document.getElementById("lastPattern");
+  const firstTimeEl = document.getElementById("firstTime");
+  const buyPriceEl = document.getElementById("buyPrice");
+
+  lastPatternEl.value = state.lastPattern;
+  firstTimeEl.checked = state.firstTime;
+  buyPriceEl.value = state.buyPrice != null ? state.buyPrice : "";
+
+  lastPatternEl.addEventListener("change", () => {
+    state.lastPattern = lastPatternEl.value;
+    saveState(); recomputeAndRender();
+  });
+  firstTimeEl.addEventListener("change", () => {
+    state.firstTime = firstTimeEl.checked;
+    if(state.firstTime) lastPatternEl.value = "";
+    saveState(); recomputeAndRender();
+  });
+  buyPriceEl.addEventListener("input", () => {
+    const v = buyPriceEl.value;
+    state.buyPrice = v === "" ? null : Math.max(1, Math.round(Number(v)));
+    saveState(); recomputeAndRender();
+  });
+
+  document.getElementById("shareBtn").addEventListener("click", () => {
+    const payload = btoa(unescape(encodeURIComponent(JSON.stringify(state))));
+    const url = location.origin + location.pathname + "?data=" + payload;
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(url).then(
+        () => showToast("Share link copied!"),
+        () => showToast("Couldn't copy — copy it from the address bar.")
+      );
+    } else {
+      history.replaceState(null, "", "?data="+payload);
+      showToast("Link ready — copy it from the address bar.");
+    }
+  });
+
+  document.getElementById("clearBtn").addEventListener("click", () => {
+    if(!confirm("Clear all turnip data for this week? This can't be undone.")) return;
+    state = {lastPattern:"", firstTime:false, buyPrice:null, prices:new Array(12).fill(null)};
+    try{ localStorage.removeItem(STORAGE_KEY); }catch(e){}
+    history.replaceState(null, "", location.pathname);
+    lastPatternEl.value = "";
+    firstTimeEl.checked = false;
+    buyPriceEl.value = "";
+    buildLedger();
+    recomputeAndRender();
+    showToast("All data cleared.");
+  });
+}
+
+/* ============================================================
+   INIT
+   ============================================================ */
+loadState();
+buildLedger();
+initControls();
+recomputeAndRender();
+
+})();
+</script>
+</body>
+</html>
