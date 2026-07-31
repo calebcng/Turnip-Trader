@@ -82,6 +82,21 @@
 
   /* ---------- Layout ---------- */
   main{max-width:760px; margin:0 auto; padding:0 16px; display:flex; flex-direction:column; gap:18px;}
+  .layout, .layout-col{display:flex; flex-direction:column; gap:18px;}
+  .layout-col{min-width:0;}
+  @media (min-width:920px){
+    main{max-width:1180px;}
+    .layout{
+      display:grid;
+      /* The left column scales with the viewport but stops at 400px. Both tracks
+         need a 0 minimum: an `fr` track's automatic minimum is its min-content
+         size, so the chart canvas (which keeps whatever inline width Chart.js
+         last gave it) would otherwise inflate the right track and squeeze this
+         one to its floor. */
+      grid-template-columns:min(400px, 38%) minmax(0, 1fr);
+      align-items:start;
+    }
+  }
   .card{
     background:var(--card);
     border:1px solid var(--line);
@@ -100,8 +115,10 @@
     display:flex; flex-direction:column; gap:6px;
     font-size:13.5px; font-weight:700; color:var(--ink-soft);
     flex:1 1 200px;
+    min-width:0;
   }
   input[type=number], select{
+    min-width:0;
     font-family:'JetBrains Mono', monospace;
     font-size:16px; font-weight:600; color:var(--ink);
     border:1.5px solid var(--line);
@@ -115,34 +132,52 @@
     outline:none; border-color:var(--purple); box-shadow:0 0 0 3px var(--purple-tint);
   }
   input[type=number]::placeholder{color:var(--ink-faint); font-weight:500;}
-  .checkbox-field{
-    display:flex; align-items:center; gap:9px;
-    font-size:13.5px; font-weight:700; color:var(--ink-soft);
-    flex:1 1 220px;
-    padding-top:22px;
-  }
-  .checkbox-field input{width:18px; height:18px; accent-color:var(--purple);}
-  .hint{font-size:12px; color:var(--ink-faint); font-weight:500; margin-top:2px;}
+  .hint{font-size:12px; color:var(--ink-faint); font-weight:500; margin-top:10px;}
 
-  /* ---------- Ledger grid ---------- */
+  /* ---------- Ledger grid ----------
+     The cells are emitted in day-major order (day label, AM, PM), so the two
+     orientations are just a flow-direction flip: column flow puts each day in
+     its own column, row flow puts each day in its own row. */
   .ledger-grid{
     display:grid;
-    grid-template-columns:repeat(6, 1fr);
-    gap:8px;
+    grid-auto-flow:column;
+    grid-template-rows:repeat(3, auto);
+    grid-template-columns:auto;
+    grid-auto-columns:minmax(0,1fr);
+    gap:8px 10px;
+    align-items:center;
   }
-  .ledger-day{display:flex; flex-direction:column; gap:6px;}
+  .ledger-head{
+    text-align:right; font-size:10.5px; font-weight:800; color:var(--ink-faint);
+    text-transform:uppercase; letter-spacing:.08em;
+  }
   .ledger-day-label{
-    text-align:center; font-size:12px; font-weight:800; color:var(--purple-deep);
-    text-transform:uppercase; letter-spacing:.03em;
+    display:flex; align-items:center; justify-content:center; gap:6px;
+    font-size:11.5px; font-weight:800; color:var(--purple-deep);
+    text-transform:uppercase; letter-spacing:.02em;
   }
-  .ledger-cell{position:relative;}
-  .ledger-cell input{width:100%; text-align:center; padding:8px 4px;}
-  .ledger-cell .slot-tag{
-    display:block; text-align:center; font-size:10px; font-weight:700; color:var(--ink-faint);
-    margin-bottom:3px; letter-spacing:.05em;
+  .ledger-day-label.is-today{color:var(--gold-deep);}
+  .today-pill{
+    display:none;
+    font-size:9.5px; font-weight:800; letter-spacing:.04em; text-transform:none;
+    color:var(--gold-deep); background:var(--gold-tint);
+    border:1px solid #EFDCB4; border-radius:999px; padding:1px 6px;
   }
+  .ledger-cell input{width:100%; min-width:0; text-align:center; padding:8px 4px;}
   .ledger-cell.today input{border-color:var(--gold); box-shadow:0 0 0 3px var(--gold-tint);}
-  .ledger-cell.today .slot-tag{color:var(--gold-deep);}
+
+  /* ---------- Two-column mode: narrower left column ----------
+     Must come after the base rules above so it wins the cascade. */
+  @media (min-width:920px){
+    .ledger-grid{
+      grid-auto-flow:row;
+      grid-template-rows:none;
+      grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);
+    }
+    .ledger-head{text-align:center;}
+    .ledger-day-label{justify-content:flex-start; font-size:12.5px; letter-spacing:.03em;}
+    .today-pill{display:inline-block;}
+  }
 
   /* ---------- Pattern bars ---------- */
   .pattern-row{
@@ -162,6 +197,7 @@
 
   /* ---------- Chart ---------- */
   .chart-wrap{position:relative; height:280px; margin-top:6px;}
+  .chart-wrap canvas{max-width:100%;}
   .chart-legend{
     display:flex; flex-wrap:wrap; gap:14px; margin-top:14px; font-size:12px; color:var(--ink-soft);
   }
@@ -220,9 +256,9 @@
   }
 
   @media (max-width:560px){
-    .ledger-grid{grid-template-columns:repeat(3,1fr); grid-auto-flow:row;}
     .hero{padding:34px 16px 22px;}
     .card{padding:18px 16px 20px;}
+    .ledger-grid{gap:8px;}
   }
   @media (prefers-reduced-motion: reduce){
     *{transition:none !important;}
@@ -243,12 +279,12 @@
 
   <section class="card" id="setupCard">
     <h2>This week's setup</h2>
-    <p class="sub">Pattern odds get sharper the more you tell us.</p>
     <div class="field-row">
       <label class="field">
         Last week's pattern
         <select id="lastPattern">
           <option value="">Unknown</option>
+          <option value="first">First time buying turnips on this island</option>
           <option value="0">Fluctuating</option>
           <option value="1">Large Spike</option>
           <option value="2">Decreasing</option>
@@ -260,14 +296,11 @@
         <input type="number" id="buyPrice" min="1" max="9999" inputmode="numeric" placeholder="e.g. 102">
       </label>
     </div>
-    <div class="field-row">
-      <label class="checkbox-field">
-        <input type="checkbox" id="firstTime">
-        First time buying turnips on this island
-      </label>
-    </div>
     <p class="hint" id="firstTimeHint" style="display:none;">First-time islands are always forced into Small Spike. Nook's Cranny also secretly re-rolls the rate base (90–110) instead of using what you paid Daisy Mae.</p>
   </section>
+
+ <div class="layout">
+  <div class="layout-col">
 
   <section class="card">
     <h2>Sell prices — Nook's Cranny</h2>
@@ -280,6 +313,9 @@
     <p class="sub">Every pattern with better than zero odds, ranked by likelihood.</p>
     <div id="patternBars"></div>
   </section>
+
+  </div>
+  <div class="layout-col">
 
   <section class="card">
     <h2>Price outlook</h2>
@@ -299,6 +335,8 @@
     <div id="bestTimeContent"></div>
   </section>
 
+  </div>
+ </div>
 </main>
 
 <footer class="credit">Predictions are estimates from the community-reverse-engineered pattern algorithm — actual Nook's Cranny prices can still surprise you. Not affiliated with Nintendo.</footer>
@@ -372,7 +410,8 @@ function loadState(){
 }
 function applyDecoded(d){
   if(!d) return;
-  state.lastPattern = (d.lastPattern===0||d.lastPattern) ? String(d.lastPattern) : "";
+  const lp = (d.lastPattern===0||d.lastPattern) ? String(d.lastPattern) : "";
+  state.lastPattern = /^[0-3]$/.test(lp) ? lp : "";
   state.firstTime = !!d.firstTime;
   state.buyPrice = (typeof d.buyPrice === "number") ? d.buyPrice : null;
   state.prices = Array.isArray(d.prices) && d.prices.length===12
@@ -664,32 +703,42 @@ function buildLedger(){
   const grid = document.getElementById("ledgerGrid");
   grid.innerHTML = "";
   const todayIdx = todaySlotIndex();
+
+  grid.appendChild(document.createElement("div"));
+  HALF.forEach(half => {
+    const head = document.createElement("div");
+    head.className = "ledger-head";
+    head.textContent = half;
+    grid.appendChild(head);
+  });
+
   DAYS.forEach((day, dayIdx) => {
-    const col = document.createElement("div");
-    col.className = "ledger-day";
+    const isToday = todayIdx >= 0 && Math.floor(todayIdx/2) === dayIdx;
     const label = document.createElement("div");
-    label.className = "ledger-day-label";
+    label.className = "ledger-day-label" + (isToday ? " is-today" : "");
     label.textContent = day;
-    col.appendChild(label);
+    if(isToday){
+      const pill = document.createElement("span");
+      pill.className = "today-pill";
+      pill.textContent = "today";
+      label.appendChild(pill);
+    }
+    grid.appendChild(label);
     HALF.forEach((half, halfIdx) => {
       const idx = dayIdx*2 + halfIdx;
       const cell = document.createElement("div");
       cell.className = "ledger-cell" + (idx === todayIdx ? " today" : "");
-      const tag = document.createElement("span");
-      tag.className = "slot-tag";
-      tag.textContent = half + (idx === todayIdx ? " · today" : "");
       const input = document.createElement("input");
       input.type = "number";
       input.min = "0"; input.max = "9999"; input.inputMode = "numeric";
       input.placeholder = "—";
+      input.setAttribute("aria-label", day + " " + half + " price");
       input.dataset.idx = idx;
       input.value = state.prices[idx] != null ? state.prices[idx] : "";
       input.addEventListener("input", onPriceInput);
-      cell.appendChild(tag);
       cell.appendChild(input);
-      col.appendChild(cell);
+      grid.appendChild(cell);
     });
-    grid.appendChild(col);
   });
 }
 
@@ -850,22 +899,25 @@ function showToast(msg){
   showToast._h = setTimeout(() => t.classList.remove("show"), 2200);
 }
 
+// The dropdown carries both "what was last week's pattern" and the mutually
+// exclusive "this is a first-time island" case, which the engine models as a
+// separate flag rather than a fifth pattern.
+const FIRST_TIME_OPTION = "first";
+function patternSelectValue(){
+  return state.firstTime ? FIRST_TIME_OPTION : state.lastPattern;
+}
+
 function initControls(){
   const lastPatternEl = document.getElementById("lastPattern");
-  const firstTimeEl = document.getElementById("firstTime");
   const buyPriceEl = document.getElementById("buyPrice");
 
-  lastPatternEl.value = state.lastPattern;
-  firstTimeEl.checked = state.firstTime;
+  lastPatternEl.value = patternSelectValue();
   buyPriceEl.value = state.buyPrice != null ? state.buyPrice : "";
 
   lastPatternEl.addEventListener("change", () => {
-    state.lastPattern = lastPatternEl.value;
-    saveState(); recomputeAndRender();
-  });
-  firstTimeEl.addEventListener("change", () => {
-    state.firstTime = firstTimeEl.checked;
-    if(state.firstTime) lastPatternEl.value = "";
+    const v = lastPatternEl.value;
+    state.firstTime = v === FIRST_TIME_OPTION;
+    state.lastPattern = state.firstTime ? "" : v;
     saveState(); recomputeAndRender();
   });
   buyPriceEl.addEventListener("input", () => {
@@ -894,7 +946,6 @@ function initControls(){
     try{ localStorage.removeItem(STORAGE_KEY); }catch(e){}
     history.replaceState(null, "", location.pathname);
     lastPatternEl.value = "";
-    firstTimeEl.checked = false;
     buyPriceEl.value = "";
     buildLedger();
     recomputeAndRender();
