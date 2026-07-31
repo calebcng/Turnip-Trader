@@ -266,7 +266,7 @@
         First time buying turnips on this island
       </label>
     </div>
-    <p class="hint" id="firstTimeHint" style="display:none;">First-time islands are always forced into Small Spike, and Nook's Cranny secretly uses a randomized base price instead of what you paid Daisy Mae — treat these numbers as a rough guide only.</p>
+    <p class="hint" id="firstTimeHint" style="display:none;">First-time islands are always forced into Small Spike. Nook's Cranny also secretly re-rolls the rate base (90–110) instead of using what you paid Daisy Mae.</p>
   </section>
 
   <section class="card">
@@ -553,12 +553,43 @@ function getPatternPriors(lastPattern, firstTime){
   return TRANSITION[Number(lastPattern)].slice();
 }
 
+// First-buy weeks force Small Spike and secretly re-roll the rate base in
+// [90, 110], independent of what Daisy Mae charged. Enumerate every possible
+// base so observed sell prices can still pin down the pattern.
+const FIRST_TIME_BASES = [];
+for(let b=90; b<=110; b++) FIRST_TIME_BASES.push(b);
+
+function configsForPattern(pattern, obs, buyPrice, firstTime){
+  if(firstTime && pattern === 3){
+    const configs = [];
+    const nBases = FIRST_TIME_BASES.length;
+    for(const base of FIRST_TIME_BASES){
+      const cfgs = CONFIG_GENERATORS[3](obs, base);
+      for(const c of cfgs){
+        configs.push({
+          priorWeight: c.priorWeight / nBases,
+          likelihood: c.likelihood,
+          ranges: c.ranges,
+          base,
+        });
+      }
+    }
+    return configs;
+  }
+  return CONFIG_GENERATORS[pattern](obs, buyPrice).map(c => ({
+    priorWeight: c.priorWeight,
+    likelihood: c.likelihood,
+    ranges: c.ranges,
+    base: buyPrice,
+  }));
+}
+
 function computePosterior(buyPrice, obs, lastPattern, firstTime){
   const priors = getPatternPriors(lastPattern, firstTime);
   const results = [];
   for(let p=0; p<4; p++){
     if(priors[p] === 0){ results.push({pattern:p, prob:0, rawWeight:0, configs:[]}); continue; }
-    const configs = CONFIG_GENERATORS[p](obs, buyPrice);
+    const configs = configsForPattern(p, obs, buyPrice, firstTime);
     const Lp = configs.reduce((s,c) => s + c.priorWeight*c.likelihood, 0);
     results.push({pattern:p, rawWeight: priors[p]*Lp, configs});
   }
@@ -582,10 +613,11 @@ function buildOutlook(results, buyPrice, obs){
         if(!rr) continue;
         const w = c.priorWeight * c.likelihood;
         if(w <= 0) continue;
+        const base = c.base != null ? c.base : buyPrice;
         const mid = (rr.lo + rr.hi)/2;
-        const priceLo = Math.max(1, intCeil(rr.lo*buyPrice));
-        const priceHi = Math.max(1, intCeil(rr.hi*buyPrice));
-        const priceMid = Math.max(1, Math.round(mid*buyPrice));
+        const priceLo = Math.max(1, intCeil(rr.lo*base));
+        const priceHi = Math.max(1, intCeil(rr.hi*base));
+        const priceMid = Math.max(1, Math.round(mid*base));
         patMin = Math.min(patMin, priceLo);
         patMax = Math.max(patMax, priceHi);
         cfgExpSum += w*priceMid;
