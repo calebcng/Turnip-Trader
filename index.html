@@ -860,20 +860,41 @@ function renderChart(results, outlook){
   else { chart = new Chart(canvas.getContext("2d"), {type:"line", data, options}); }
 }
 
+function bestTimeHero(icon, day, detail){
+  return '<div class="best-time-hero">'
+    + '<div class="icon">'+icon+'</div>'
+    + '<div><div class="day">'+day+'</div>'
+    + '<div class="value">'+detail+'</div></div>'
+  + '</div>';
+}
+
 function renderBestTime(results, outlook){
   const wrap = document.getElementById("bestTimeContent");
   if(!state.buyPrice){
     wrap.innerHTML = '<p class="empty-note">Enter your buy price to get a recommendation.</p>';
     return;
   }
+  const nowIdx = todaySlotIndex();
+  // Today's window is only a real offer once you've checked Nook's Cranny;
+  // until then it's just another projection competing with the rest.
+  const nowPrice = nowIdx >= 0 ? state.prices[nowIdx] : null;
+
   const remaining = [];
   for(let i=0;i<12;i++) if(state.prices[i]==null) remaining.push(i);
   if(remaining.length === 0){
-    let bestIdx=-1, bestVal=-Infinity;
-    state.prices.forEach((v,i) => { if(v!=null && v>bestVal){ bestVal=v; bestIdx=i; } });
-    wrap.innerHTML = bestIdx>=0
-      ? '<p class="empty-note">All 12 slots are logged. Your best price this week was <b class="mono">'+bestVal+' Bells</b> on '+SLOT_LABELS[bestIdx]+'.</p>'
-      : '<p class="empty-note">Log a price to get started.</p>';
+    let peakIdx=-1, peakVal=-Infinity;
+    state.prices.forEach((v,i) => { if(v!=null && v>peakVal){ peakVal=v; peakIdx=i; } });
+    if(peakIdx < 0){
+      wrap.innerHTML = '<p class="empty-note">Log a price to get started.</p>';
+      return;
+    }
+    wrap.innerHTML = nowPrice != null
+      ? bestTimeHero("💰", "Sell now — "+SLOT_LABELS[nowIdx],
+          "Nook's Cranny is paying <b>"+nowPrice+" Bells</b> and there's nothing left to project.")
+        + (peakVal > nowPrice
+            ? '<p class="best-case-note">This week peaked at <b>'+peakVal+' Bells</b> on '+SLOT_LABELS[peakIdx]+'.</p>'
+            : '<p class="best-case-note">That\'s the best price of the whole week.</p>')
+      : '<p class="empty-note">All 12 slots are logged. Your best price this week was <b class="mono">'+peakVal+' Bells</b> on '+SLOT_LABELS[peakIdx]+'.</p>';
     return;
   }
   let bestIdx=-1, bestVal=-Infinity;
@@ -882,15 +903,30 @@ function renderBestTime(results, outlook){
   remaining.forEach(i => { if(outlook.slotMax[i]!=null && outlook.slotMax[i]>bestCaseVal){ bestCaseVal=outlook.slotMax[i]; bestCaseIdx=i; } });
 
   if(bestIdx === -1){
-    wrap.innerHTML = '<p class="empty-note">Not enough data yet to project the rest of the week.</p>';
+    wrap.innerHTML = nowPrice != null
+      ? bestTimeHero("💰", "Sell now — "+SLOT_LABELS[nowIdx],
+          "Nook's Cranny is paying <b>"+nowPrice+" Bells</b>, and there's no reliable projection for the rest of the week.")
+      : '<p class="empty-note">Not enough data yet to project the rest of the week.</p>';
     return;
   }
+
+  // A price already on the board beats a merely projected one, so ties go to
+  // selling now rather than gambling on a later window.
+  if(nowPrice != null && nowPrice >= bestVal){
+    wrap.innerHTML = bestTimeHero("💰", "Sell now — "+SLOT_LABELS[nowIdx],
+        "Nook's Cranny is paying <b>"+nowPrice+" Bells</b> — more than anything left this week is projected to fetch.")
+      + (bestCaseVal > nowPrice
+          ? '<p class="best-case-note">Holding is a gamble: '+SLOT_LABELS[bestCaseIdx]+' could reach <b>'+bestCaseVal+' Bells</b> if the odds break your way, but <b>'+outlook.slotLikely[bestCaseIdx]+' Bells</b> is the likelier outcome.</p>'
+          : '<p class="best-case-note">Even in the best case, no window left this week beats it.</p>');
+    return;
+  }
+
+  const isNow = bestIdx === nowIdx;
   wrap.innerHTML =
-    '<div class="best-time-hero">'
-      + '<div class="icon">📈</div>'
-      + '<div><div class="day">'+SLOT_LABELS[bestIdx]+'</div>'
-      + '<div class="value">Expected around <b>'+bestVal+' Bells</b> — the strongest projected sell window right now.</div></div>'
-    + '</div>'
+    bestTimeHero(isNow ? "💰" : "📈",
+      isNow ? "Right now — "+SLOT_LABELS[bestIdx] : SLOT_LABELS[bestIdx],
+      "Expected around <b>"+bestVal+" Bells</b> — "
+        + (isNow ? "check Nook's Cranny before this window closes." : "the strongest projected sell window right now."))
     + (bestCaseIdx>=0 ? '<p class="best-case-note">Best-case scenario: if the odds break your way, '+SLOT_LABELS[bestCaseIdx]+' could reach up to <b>'+bestCaseVal+' Bells</b>.</p>' : '');
 }
 
