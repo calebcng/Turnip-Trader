@@ -366,6 +366,7 @@ const CHART_LABELS = ["Buy", ...SLOT_LABELS];
 // stacked for drawing (the range bands have to sit under the lines they fill
 // against), so the two orders can't be the same.
 const TOOLTIP_ORDER = ["Likely", "Actual price", "Range max", "Range min", "Buy price"];
+const PROJECTION_LABELS = ["Likely", "Range max", "Range min"];
 
 const PATTERN_NAMES = ["Fluctuating","Large Spike","Decreasing","Small Spike"];
 const PATTERN_DESC = [
@@ -846,6 +847,9 @@ function renderChart(results, outlook){
       legend:{display:false},
       tooltip:{
         itemSort: (a,b) => TOOLTIP_ORDER.indexOf(a.dataset.label) - TOOLTIP_ORDER.indexOf(b.dataset.label),
+        // The projection datasets carry a value on logged slots purely to anchor
+        // the lines; there's nothing to predict once the price is known.
+        filter: (ctx) => !(known[ctx.dataIndex] != null && PROJECTION_LABELS.includes(ctx.dataset.label)),
         callbacks:{
           label: (ctx) => ctx.dataset.label + ": " + (ctx.parsed.y==null ? "—" : ctx.parsed.y+" Bells")
         }
