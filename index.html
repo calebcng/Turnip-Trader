@@ -250,6 +250,36 @@
   }
   .toast.show{opacity:1; transform:translateX(-50%) translateY(0);}
 
+  /* ---------- Distribution dialog ---------- */
+  .dist-dialog{
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    background:var(--card);
+    color:var(--ink);
+    box-shadow:0 24px 60px -20px rgba(58,50,38,.5);
+    padding:20px 20px 18px;
+    width:min(560px, calc(100vw - 28px));
+    max-height:calc(100vh - 40px);
+    overflow:auto;
+  }
+  .dist-dialog::backdrop{background:rgba(58,50,38,.42);}
+  .dist-head{display:flex; align-items:flex-start; justify-content:space-between; gap:12px;}
+  .dist-heading{min-width:0;}
+  .dist-head h3{font-size:18px; color:var(--purple-deep);}
+  .dist-sub{
+    font-family:'JetBrains Mono', monospace;
+    font-size:12px; color:var(--ink-soft); margin:5px 0 0;
+  }
+  .dist-close{
+    flex:none; background:var(--paper-deep); color:var(--ink-soft);
+    padding:7px 11px; font-size:13px; line-height:1;
+  }
+  .dist-close:hover{background:var(--line);}
+  .dist-chart-wrap{position:relative; height:230px; margin-top:14px;}
+  .dist-chart-wrap canvas{max-width:100%;}
+  .dist-foot{font-size:13px; color:var(--ink-soft); margin:12px 0 0;}
+  .dist-foot b{color:var(--gold-deep); font-family:'JetBrains Mono', monospace;}
+
   footer.credit{
     text-align:center; color:var(--ink-faint); font-size:12px; padding:6px 16px 0;
     max-width:600px; margin:6px auto 0;
@@ -324,10 +354,11 @@
     <div class="chart-legend">
       <span><i style="background:var(--ink-faint);"></i>Buy price</span>
       <span><i style="background:var(--purple-deep);"></i>Actual price</span>
-      <span><i style="background:var(--gold-deep); border-bottom:2px dashed var(--gold-deep); height:0;"></i>Likely</span>
-      <span><i style="background:rgba(126,176,94,.55);"></i>Upside to max</span>
-      <span><i style="background:rgba(155,114,176,.45);"></i>Downside to min</span>
+      <span><i style="background:var(--gold-deep); border-bottom:2px dashed var(--gold-deep); height:0;"></i>Median</span>
+      <span><i style="background:linear-gradient(to bottom, rgba(126,176,94,.6), rgba(155,114,176,.5));"></i>80% of outcomes</span>
+      <span><i style="background:linear-gradient(to bottom, rgba(126,176,94,.22), rgba(155,114,176,.2));"></i>Everything possible</span>
     </div>
+    <p class="hint" id="chartHint">Click any half-day to see the full spread of prices behind the forecast.</p>
   </section>
 
   <section class="card" id="bestTimeCard">
@@ -350,6 +381,19 @@
 </div>
 <div class="toast" id="toast"></div>
 
+<dialog class="dist-dialog" id="distDialog" aria-labelledby="distTitle">
+  <div class="dist-head">
+    <div class="dist-heading">
+      <h3 id="distTitle"></h3>
+      <p class="dist-sub" id="distSummary"></p>
+    </div>
+    <button class="dist-close" id="distClose" aria-label="Close">✕</button>
+  </div>
+  <div class="dist-chart-wrap"><canvas id="distChart"></canvas></div>
+  <div class="chart-legend" id="distLegend"></div>
+  <p class="dist-foot" id="distFoot"></p>
+</dialog>
+
 <script>
 (function(){
 "use strict";
@@ -358,15 +402,18 @@
    CONSTANTS
    ============================================================ */
 const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat"];
+const DAYS_FULL = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 const HALF = ["AM","PM"];
 const SLOT_LABELS = [];
+const SLOT_LABELS_FULL = [];
 DAYS.forEach(d => HALF.forEach(h => SLOT_LABELS.push(d+" "+h)));
+DAYS_FULL.forEach(d => HALF.forEach(h => SLOT_LABELS_FULL.push(d+" "+h)));
 const CHART_LABELS = ["Buy", ...SLOT_LABELS];
 // Tooltip rows read top-down in this order. The datasets themselves are
 // stacked for drawing (the range bands have to sit under the lines they fill
 // against), so the two orders can't be the same.
-const TOOLTIP_ORDER = ["Likely", "Actual price", "Range max", "Range min", "Buy price"];
-const PROJECTION_LABELS = ["Likely", "Range max", "Range min"];
+const TOOLTIP_ORDER = ["Median", "Actual price", "Likely high", "Likely low", "Possible high", "Possible low", "Buy price"];
+const PROJECTION_LABELS = ["Median", "Likely high", "Likely low", "Possible high", "Possible low"];
 
 const PATTERN_NAMES = ["Fluctuating","Large Spike","Decreasing","Small Spike"];
 const PATTERN_DESC = [
@@ -643,50 +690,155 @@ function computePosterior(buyPrice, obs, lastPattern, firstTime){
   return results;
 }
 
+/* ------------------------------------------------------------
+   Price distribution per slot.
+
+   Each surviving config says "the rate here is uniform on [lo,hi]" and carries
+   a weight, so together they form a weighted mixture of uniforms over integer
+   Bell prices. Summarising that mixture by its mean is misleading when the
+   week is split between a bust and a spike — the average lands in the empty
+   valley between the two humps — so we build the mixture explicitly and read
+   percentiles off it instead.
+   ------------------------------------------------------------ */
+const HIST_MAX_BINS = 1024;
+
+function priceSpan(rr, base){
+  const lo = Math.max(1, intCeil(rr.lo*base));
+  return [lo, Math.max(lo, intCeil(rr.hi*base))];
+}
+
+function slotDistribution(active, idx, buyPrice){
+  // Pass 1: how wide is the price axis, and how much weight does each pattern
+  // place on this slot?
+  let min = Infinity, max = -Infinity, massTotal = 0;
+  const contributors = [];
+  for(const r of active){
+    let cfgWeightTotal = 0;
+    for(const c of r.configs){
+      const rr = c.ranges[idx];
+      if(!rr) continue;
+      const w = c.priorWeight * c.likelihood;
+      if(w <= 0) continue;
+      const [lo, hi] = priceSpan(rr, c.base != null ? c.base : buyPrice);
+      if(lo < min) min = lo;
+      if(hi > max) max = hi;
+      cfgWeightTotal += w;
+    }
+    if(cfgWeightTotal <= 0) continue;
+    contributors.push({r, cfgWeightTotal});
+    massTotal += r.prob;
+  }
+  if(massTotal <= 0 || min > max) return null;
+
+  // One bin per Bell, unless an implausible buy price makes the axis enormous.
+  const binSize = Math.max(1, Math.ceil((max - min + 1) / HIST_MAX_BINS));
+  const bins = Math.floor((max - min) / binSize) + 1;
+  const total = new Float64Array(bins);
+  const byPattern = new Array(PATTERN_NAMES.length).fill(null);
+  const patternMass = new Array(PATTERN_NAMES.length).fill(0);
+
+  // Pass 2: smear each config's weight across the prices it allows. Weight is
+  // divided by the number of bins it covers, so a config pinned to a narrow
+  // window counts for more at any single price than one spread over hundreds.
+  for(const {r, cfgWeightTotal} of contributors){
+    const delta = new Float64Array(bins + 1);
+    for(const c of r.configs){
+      const rr = c.ranges[idx];
+      if(!rr) continue;
+      const w = c.priorWeight * c.likelihood;
+      if(w <= 0) continue;
+      const [lo, hi] = priceSpan(rr, c.base != null ? c.base : buyPrice);
+      const binLo = Math.floor((lo - min) / binSize);
+      const binHi = Math.floor((hi - min) / binSize);
+      const share = (r.prob/massTotal) * (w/cfgWeightTotal) / (binHi - binLo + 1);
+      delta[binLo] += share;
+      delta[binHi + 1] -= share;
+    }
+    const density = new Float64Array(bins);
+    let running = 0, mass = 0;
+    for(let b=0; b<bins; b++){
+      running += delta[b];
+      density[b] = running;
+      mass += running;
+    }
+    byPattern[r.pattern] = density;
+    patternMass[r.pattern] = mass;
+    for(let b=0; b<bins; b++) total[b] += density[b];
+  }
+
+  const priceAt = (bin) => min + bin*binSize;
+  const quantile = (q) => {
+    let acc = 0;
+    for(let b=0; b<bins; b++){
+      acc += total[b];
+      if(acc >= q) return priceAt(b);
+    }
+    return max;
+  };
+  let mean = 0;
+  for(let b=0; b<bins; b++) mean += total[b] * priceAt(b);
+  return {
+    min, max, binSize, bins, total, byPattern, patternMass,
+    p10: quantile(0.10),
+    median: quantile(0.50),
+    p90: quantile(0.90),
+    // The median describes a slot; the mean is what ranks slots against each
+    // other, since only it accounts for how much a long-shot spike would pay.
+    mean: Math.round(mean),
+  };
+}
+
+// Share of outcomes falling in [priceLo, priceHi], for the whole mixture or
+// for one pattern's slice of it.
+function distMass(dist, priceLo, priceHi, pattern){
+  const src = pattern == null ? dist.total : dist.byPattern[pattern];
+  if(!src) return 0;
+  const from = Math.max(0, Math.ceil((priceLo - dist.min) / dist.binSize));
+  const to = Math.min(dist.bins - 1, Math.floor((priceHi - dist.min) / dist.binSize));
+  let sum = 0;
+  for(let b=from; b<=to; b++) sum += src[b];
+  return sum;
+}
+
+function emptyOutlook(){
+  return {
+    slotMin: [], slotMax: [], slotLikely: [], slotMean: [], slotLow: [], slotHigh: [], slotDist: [],
+  };
+}
+
 function buildOutlook(results, buyPrice, obs){
   const active = results.filter(r => r.prob > 0 && r.configs.length > 0);
-  const slotMin = new Array(12).fill(null);
-  const slotMax = new Array(12).fill(null);
-  const slotLikely = new Array(12).fill(null);
+  const out = {
+    slotMin: new Array(12).fill(null),
+    slotMax: new Array(12).fill(null),
+    slotLikely: new Array(12).fill(null),
+    slotMean: new Array(12).fill(null),
+    slotLow: new Array(12).fill(null),
+    slotHigh: new Array(12).fill(null),
+    slotDist: new Array(12).fill(null),
+  };
   for(let idx=0; idx<12; idx++){
     if(obs[idx] != null) continue;
-    let mn = Infinity, mx = -Infinity, weightedSum = 0, weightTotal = 0;
-    for(const r of active){
-      let cfgWeightTotal = 0, cfgExpSum = 0, patMin = Infinity, patMax = -Infinity;
-      for(const c of r.configs){
-        const rr = c.ranges[idx];
-        if(!rr) continue;
-        const w = c.priorWeight * c.likelihood;
-        if(w <= 0) continue;
-        const base = c.base != null ? c.base : buyPrice;
-        const mid = (rr.lo + rr.hi)/2;
-        const priceLo = Math.max(1, intCeil(rr.lo*base));
-        const priceHi = Math.max(1, intCeil(rr.hi*base));
-        const priceMid = Math.max(1, Math.round(mid*base));
-        patMin = Math.min(patMin, priceLo);
-        patMax = Math.max(patMax, priceHi);
-        cfgExpSum += w*priceMid;
-        cfgWeightTotal += w;
-      }
-      if(cfgWeightTotal <= 0) continue;
-      mn = Math.min(mn, patMin);
-      mx = Math.max(mx, patMax);
-      weightedSum += r.prob * (cfgExpSum/cfgWeightTotal);
-      weightTotal += r.prob;
-    }
-    if(weightTotal > 0){
-      slotMin[idx] = mn;
-      slotMax[idx] = mx;
-      slotLikely[idx] = Math.round(weightedSum/weightTotal);
-    }
+    const dist = slotDistribution(active, idx, buyPrice);
+    if(!dist) continue;
+    out.slotMin[idx] = dist.min;
+    out.slotMax[idx] = dist.max;
+    out.slotLikely[idx] = dist.median;
+    out.slotMean[idx] = dist.mean;
+    out.slotLow[idx] = dist.p10;
+    out.slotHigh[idx] = dist.p90;
+    out.slotDist[idx] = dist;
   }
-  return {slotMin, slotMax, slotLikely};
+  return out;
 }
 
 /* ============================================================
    RENDERING
    ============================================================ */
 let chart = null;
+let distChart = null;
+// The chart's click handler and the dialog both read the most recent forecast.
+let lastOutlook = emptyOutlook();
 
 function turnipSVG(color){
   return '<svg viewBox="0 0 24 28" fill="none" xmlns="http://www.w3.org/2000/svg">'
@@ -787,47 +939,65 @@ function renderChart(results, outlook){
   const actual = [buy, ...state.prices.map(v => v)];
   // Chart slot 0 is Sunday's buy price, slots 1..12 are the half-day sells.
   const known = [buy, ...state.prices];
-  const likely = new Array(13).fill(null);
+  const median = new Array(13).fill(null);
   const rMax = new Array(13).fill(null);
   const rMin = new Array(13).fill(null);
+  const pHigh = new Array(13).fill(null);
+  const pLow = new Array(13).fill(null);
+  const projected = [median, rMax, rMin, pHigh, pLow];
   for(let i=0; i<12; i++){
     if(state.prices[i] != null) continue;
-    likely[i+1] = outlook.slotLikely[i];
+    median[i+1] = outlook.slotLikely[i];
     rMax[i+1] = outlook.slotMax[i];
     rMin[i+1] = outlook.slotMin[i];
+    pHigh[i+1] = outlook.slotHigh[i];
+    pLow[i+1] = outlook.slotLow[i];
   }
   // Anchor every projected run to the logged price it grows out of, so the
   // forecast reads as a continuation of the actual line instead of a detached
   // fragment (with only Sat PM left to project, an unanchored run is a single
   // point-less vertex and draws nothing at all). At the anchor the price is
-  // known exactly, so likely/min/max all collapse onto it.
+  // known exactly, so every band collapses onto it.
   for(let i=0; i<13; i++){
     if(known[i] == null) continue;
-    const touchesProjection = (i > 0 && likely[i-1] != null) || (i < 12 && likely[i+1] != null);
+    const touchesProjection = (i > 0 && median[i-1] != null) || (i < 12 && median[i+1] != null);
     if(!touchesProjection) continue;
-    likely[i] = rMax[i] = rMin[i] = known[i];
+    for(const series of projected) series[i] = known[i];
   }
   const buyLine = new Array(13).fill(buy);
-  // Both range bands fill to the likely line, whose position in `datasets`
-  // Chart.js takes as an absolute index.
-  const LIKELY_DATASET = 2;
+  // Nested bands: the solid inner one covers 80% of outcomes, the faint outer
+  // one runs on out to what's merely possible. Each band fills against its
+  // neighbour, and Chart.js addresses fill targets by absolute dataset index.
+  const LIKELY_HIGH_DATASET = 1;
+  const MEDIAN_DATASET = 2;
+  const LIKELY_LOW_DATASET = 3;
 
   const data = {
     labels: CHART_LABELS,
     datasets: [
       {
-        label: "Range max", data: rMax, borderColor: "rgba(79,122,59,.40)",
-        backgroundColor: "rgba(126,176,94,.22)", borderWidth: 1, borderDash:[3,3],
-        pointRadius: 0, fill: LIKELY_DATASET, tension: .15, spanGaps:false,
+        label: "Possible high", data: rMax, borderColor: "rgba(79,122,59,.28)",
+        backgroundColor: "rgba(126,176,94,.11)", borderWidth: 1, borderDash:[2,3],
+        pointRadius: 0, fill: LIKELY_HIGH_DATASET, tension: .15, spanGaps:false,
       },
       {
-        label: "Range min", data: rMin, borderColor: "rgba(155,114,176,.45)",
-        backgroundColor: "rgba(155,114,176,.20)", borderWidth: 1, borderDash:[3,3],
-        pointRadius: 0, fill: LIKELY_DATASET, tension:.15, spanGaps:false,
+        label: "Likely high", data: pHigh, borderColor: "rgba(79,122,59,.5)",
+        backgroundColor: "rgba(126,176,94,.28)", borderWidth: 1,
+        pointRadius: 0, fill: MEDIAN_DATASET, tension: .15, spanGaps:false,
       },
       {
-        label: "Likely", data: likely, borderColor: "#A8781F", borderWidth: 2,
+        label: "Median", data: median, borderColor: "#A8781F", borderWidth: 2,
         borderDash:[6,4], pointRadius: 0, fill:false, tension:.15, spanGaps:false,
+      },
+      {
+        label: "Likely low", data: pLow, borderColor: "rgba(155,114,176,.55)",
+        backgroundColor: "rgba(155,114,176,.26)", borderWidth: 1,
+        pointRadius: 0, fill: MEDIAN_DATASET, tension:.15, spanGaps:false,
+      },
+      {
+        label: "Possible low", data: rMin, borderColor: "rgba(155,114,176,.3)",
+        backgroundColor: "rgba(155,114,176,.10)", borderWidth: 1, borderDash:[2,3],
+        pointRadius: 0, fill: LIKELY_LOW_DATASET, tension:.15, spanGaps:false,
       },
       {
         label: "Buy price", data: buyLine, borderColor: "#A79A85", borderWidth: 1.5,
@@ -840,9 +1010,25 @@ function renderChart(results, outlook){
       },
     ]
   };
+  // Resolve a pointer event to the slot whose column it landed in. Index mode
+  // means anywhere in the column counts, which matters on a phone where the
+  // 3.5px points are an unreasonable target.
+  const slotAtEvent = (evt, ch) => {
+    const hits = ch.getElementsAtEventForMode(evt, "index", {intersect:false}, true);
+    if(!hits.length) return -1;
+    const slot = hits[0].index - 1;
+    return (slot >= 0 && outlook.slotDist[slot]) ? slot : -1;
+  };
   const options = {
     responsive:true, maintainAspectRatio:false,
     interaction:{mode:"index", intersect:false},
+    onClick: (evt, els, ch) => {
+      const slot = slotAtEvent(evt, ch);
+      if(slot >= 0) openDistribution(slot);
+    },
+    onHover: (evt, els, ch) => {
+      ch.canvas.style.cursor = slotAtEvent(evt, ch) >= 0 ? "pointer" : "default";
+    },
     plugins:{
       legend:{display:false},
       tooltip:{
@@ -851,7 +1037,8 @@ function renderChart(results, outlook){
         // the lines; there's nothing to predict once the price is known.
         filter: (ctx) => !(known[ctx.dataIndex] != null && PROJECTION_LABELS.includes(ctx.dataset.label)),
         callbacks:{
-          label: (ctx) => ctx.dataset.label + ": " + (ctx.parsed.y==null ? "—" : ctx.parsed.y+" Bells")
+          label: (ctx) => ctx.dataset.label + ": " + (ctx.parsed.y==null ? "—" : ctx.parsed.y+" Bells"),
+          footer: (items) => items.length && outlook.slotDist[items[0].dataIndex - 1] ? "Click for the full breakdown" : "",
         }
       }
     },
@@ -862,6 +1049,114 @@ function renderChart(results, outlook){
   };
   if(chart){ chart.data = data; chart.options = options; chart.update(); }
   else { chart = new Chart(canvas.getContext("2d"), {type:"line", data, options}); }
+}
+
+/* ------------------------------------------------------------
+   Distribution dialog — the full spread of prices behind one
+   half-day of the forecast, split by which pattern produces them.
+   ------------------------------------------------------------ */
+const DIST_BARS = 26;
+
+function fmtPct(pct){
+  if(pct <= 0) return "0%";
+  if(pct < 1) return "<1%";
+  if(pct > 99 && pct < 100) return ">99%";
+  return Math.round(pct)+"%";
+}
+
+function bucketDistribution(dist){
+  // Clip the tail at the 99th percentile. A Large Spike week can stretch the
+  // axis ten times further than where almost every outcome actually lands, and
+  // on a linear scale that flattens the interesting part into one sliver.
+  let cut = dist.max, acc = 0;
+  for(let b=0; b<dist.bins; b++){
+    acc += dist.total[b];
+    if(acc >= 0.99){ cut = dist.min + b*dist.binSize; break; }
+  }
+  cut = Math.min(dist.max, Math.max(cut, dist.p90));
+  const width = Math.max(dist.binSize, Math.ceil((cut - dist.min + 1) / DIST_BARS));
+  const buckets = [];
+  for(let lo = dist.min; lo <= cut; lo += width){
+    const hi = Math.min(lo + width - 1, cut);
+    buckets.push({lo, hi, label: lo === hi ? String(lo) : lo+"–"+hi});
+  }
+  // Everything past the clip point survives as a single labelled bar rather
+  // than being dropped, so the jackpot stays visible without dominating.
+  if(cut < dist.max) buckets.push({lo: cut+1, hi: dist.max, label: (cut+1)+"+"});
+  return buckets;
+}
+
+function openDistribution(slot){
+  const dist = lastOutlook.slotDist[slot];
+  if(!dist || typeof Chart === "undefined") return;
+  const dialog = document.getElementById("distDialog");
+
+  document.getElementById("distTitle").textContent = SLOT_LABELS_FULL[slot];
+  document.getElementById("distSummary").textContent =
+    "median " + dist.median + "  ·  80% land " + dist.p10 + "–" + dist.p90 + "  ·  possible " + dist.min + "–" + dist.max;
+  document.getElementById("distLegend").innerHTML = dist.patternMass
+    .map((mass, p) => ({mass, p}))
+    .filter(e => e.mass > 0.0005)
+    .sort((a,b) => b.mass - a.mass)
+    .map(e => '<span><i style="background:'+PATTERN_COLOR[e.p]+'; height:10px; border-radius:3px;"></i>'+PATTERN_NAMES[e.p]+' '+fmtPct(e.mass*100)+'</span>')
+    .join("");
+
+  const nowIdx = todaySlotIndex();
+  const nowPrice = nowIdx >= 0 ? state.prices[nowIdx] : null;
+  const beats = nowPrice != null
+    ? {price: nowPrice, label: "the <b>"+nowPrice+" Bells</b> you can sell for right now"}
+    : {price: state.buyPrice, label: "your <b>"+state.buyPrice+" Bell</b> buy price"};
+  document.getElementById("distFoot").innerHTML =
+    "Chance of beating " + beats.label + ": <b>" + fmtPct(distMass(dist, beats.price+1, dist.max)*100) + "</b>.";
+
+  const buckets = bucketDistribution(dist);
+  const datasets = [];
+  for(let p=0; p<PATTERN_NAMES.length; p++){
+    if(!(dist.patternMass[p] > 0.0005)) continue;
+    datasets.push({
+      label: PATTERN_NAMES[p],
+      data: buckets.map(b => distMass(dist, b.lo, b.hi, p)*100),
+      backgroundColor: PATTERN_COLOR[p],
+      borderWidth: 0,
+    });
+  }
+
+  // Size the canvas only once the dialog is on screen; a closed <dialog> is
+  // display:none, so Chart.js would measure it as zero.
+  if(!dialog.open) dialog.showModal();
+  if(distChart){ distChart.destroy(); distChart = null; }
+  distChart = new Chart(document.getElementById("distChart").getContext("2d"), {
+    type: "bar",
+    data: {labels: buckets.map(b => b.label), datasets},
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      // The dialog is already an abrupt appearance; growing the bars from zero
+      // on top of that just delays the read.
+      animation:false,
+      interaction:{mode:"index", intersect:false},
+      plugins:{
+        legend:{display:false},
+        tooltip:{
+          filter: (ctx) => ctx.parsed.y > 0.05,
+          callbacks:{
+            title: (items) => items[0].label + " Bells",
+            label: (ctx) => ctx.dataset.label + ": " + fmtPct(ctx.parsed.y),
+            footer: (items) => "Total: " + fmtPct(items.reduce((s,i) => s + i.parsed.y, 0)),
+          }
+        }
+      },
+      scales:{
+        x:{stacked:true, grid:{display:false}, ticks:{font:{size:9.5}, maxRotation:0, autoSkipPadding:6}},
+        y:{stacked:true, min:0, grid:{color:"#EFE6D0"},
+           ticks:{font:{size:10}, callback:(v)=>v+"%"}},
+      }
+    }
+  });
+}
+
+function closeDistribution(){
+  const dialog = document.getElementById("distDialog");
+  if(dialog.open) dialog.close();
 }
 
 function bestTimeHero(icon, day, detail){
@@ -883,8 +1178,11 @@ function renderBestTime(results, outlook){
   // until then it's just another projection competing with the rest.
   const nowPrice = nowIdx >= 0 ? state.prices[nowIdx] : null;
 
+  // Only windows you can still sell in are candidates. A blank cell earlier in
+  // the week is a gap in the record, not an opportunity — before this filter a
+  // Saturday visit could be told to sell on Monday.
   const remaining = [];
-  for(let i=0;i<12;i++) if(state.prices[i]==null) remaining.push(i);
+  for(let i = Math.max(0, nowIdx); i<12; i++) if(state.prices[i]==null) remaining.push(i);
   if(remaining.length === 0){
     let peakIdx=-1, peakVal=-Infinity;
     state.prices.forEach((v,i) => { if(v!=null && v>peakVal){ peakVal=v; peakIdx=i; } });
@@ -901,10 +1199,17 @@ function renderBestTime(results, outlook){
       : '<p class="empty-note">All 12 slots are logged. Your best price this week was <b class="mono">'+peakVal+' Bells</b> on '+SLOT_LABELS[peakIdx]+'.</p>';
     return;
   }
+  // Rank by expected payoff, not by the typical one. In a week that might be
+  // Decreasing or might spike, every window's median is low while one of them
+  // is still worth waiting for, and ranking on the median would have you dump
+  // your turnips in front of a 40% chance at six times the price.
   let bestIdx=-1, bestVal=-Infinity;
-  remaining.forEach(i => { if(outlook.slotLikely[i]!=null && outlook.slotLikely[i]>bestVal){ bestVal=outlook.slotLikely[i]; bestIdx=i; } });
+  remaining.forEach(i => { if(outlook.slotMean[i]!=null && outlook.slotMean[i]>bestVal){ bestVal=outlook.slotMean[i]; bestIdx=i; } });
   let bestCaseIdx=-1, bestCaseVal=-Infinity;
   remaining.forEach(i => { if(outlook.slotMax[i]!=null && outlook.slotMax[i]>bestCaseVal){ bestCaseVal=outlook.slotMax[i]; bestCaseIdx=i; } });
+  // Several windows often share the same ceiling; credit the one we're already
+  // recommending rather than whichever came first.
+  if(bestIdx >= 0 && outlook.slotMax[bestIdx] === bestCaseVal) bestCaseIdx = bestIdx;
 
   if(bestIdx === -1){
     wrap.innerHTML = nowPrice != null
@@ -917,36 +1222,62 @@ function renderBestTime(results, outlook){
   // A price already on the board beats a merely projected one, so ties go to
   // selling now rather than gambling on a later window.
   if(nowPrice != null && nowPrice >= bestVal){
+    // Quote the single window with the best shot at beating today, rather than
+    // the chance that some window does — the latter depends on how the week
+    // plays out as a whole, which per-slot odds can't tell us.
+    let riskIdx = -1, riskChance = 0;
+    remaining.forEach(i => {
+      const d = outlook.slotDist[i];
+      if(!d) return;
+      const chance = distMass(d, nowPrice+1, d.max);
+      if(chance > riskChance){ riskChance = chance; riskIdx = i; }
+    });
     wrap.innerHTML = bestTimeHero("💰", "Sell now — "+SLOT_LABELS[nowIdx],
         "Nook's Cranny is paying <b>"+nowPrice+" Bells</b> — more than anything left this week is projected to fetch.")
-      + (bestCaseVal > nowPrice
-          ? '<p class="best-case-note">Holding is a gamble: '+SLOT_LABELS[bestCaseIdx]+' could reach <b>'+bestCaseVal+' Bells</b> if the odds break your way, but <b>'+outlook.slotLikely[bestCaseIdx]+' Bells</b> is the likelier outcome.</p>'
+      + (riskIdx >= 0
+          ? '<p class="best-case-note">Holding is a gamble: '+SLOT_LABELS[riskIdx]+' has the best shot at beating it, and that\'s only <b>'+fmtPct(riskChance*100)+'</b> — though it could reach <b>'+outlook.slotMax[riskIdx]+' Bells</b> at the very top.</p>'
           : '<p class="best-case-note">Even in the best case, no window left this week beats it.</p>');
     return;
   }
 
   const isNow = bestIdx === nowIdx;
+  const low = outlook.slotLow[bestIdx], high = outlook.slotHigh[bestIdx];
+  const median = outlook.slotLikely[bestIdx];
+  // When a long shot drags the average well clear of the typical week, one
+  // number can't describe the slot honestly — say both and let the histogram
+  // explain the gap.
+  const skewed = median > 0 && Math.abs(bestVal - median) / Math.max(bestVal, median) > 0.15;
   wrap.innerHTML =
     bestTimeHero(isNow ? "💰" : "📈",
       isNow ? "Right now — "+SLOT_LABELS[bestIdx] : SLOT_LABELS[bestIdx],
-      "Expected around <b>"+bestVal+" Bells</b> — "
-        + (isNow ? "check Nook's Cranny before this window closes." : "the strongest projected sell window right now."))
-    + (bestCaseIdx>=0 ? '<p class="best-case-note">Best-case scenario: if the odds break your way, '+SLOT_LABELS[bestCaseIdx]+' could reach up to <b>'+bestCaseVal+' Bells</b>.</p>' : '');
+      (skewed
+        ? "Usually around <b>"+median+" Bells</b>, but it averages <b>"+bestVal+"</b> once the long-shot weeks are counted"
+        : "Around <b>"+median+" Bells</b> in a typical week")
+      + " — " + (isNow ? "check Nook's Cranny before this window closes." : "the strongest projected sell window right now."))
+    + '<p class="best-case-note">'
+      + (low != null ? '80% of weeks land '+SLOT_LABELS[bestIdx]+' between <b>'+low+'</b> and <b>'+high+' Bells</b>. ' : '')
+      + (bestCaseIdx === bestIdx
+          ? 'At the very top it could reach <b>'+bestCaseVal+' Bells</b>.'
+          : 'Best case anywhere this week: '+SLOT_LABELS[bestCaseIdx]+' at <b>'+bestCaseVal+' Bells</b>.')
+    + '</p>';
 }
 
 function recomputeAndRender(){
   document.getElementById("firstTimeHint").style.display = state.firstTime ? "block" : "none";
+  // Whatever the dialog is showing describes a forecast that no longer exists.
+  closeDistribution();
   if(!state.buyPrice){
+    lastOutlook = emptyOutlook();
     renderPatternBars([]);
-    renderChart([], {slotMin:[],slotMax:[],slotLikely:[]});
-    renderBestTime([], {slotMin:[],slotMax:[],slotLikely:[]});
+    renderChart([], lastOutlook);
+    renderBestTime([], lastOutlook);
     return;
   }
   const results = computePosterior(state.buyPrice, state.prices, state.lastPattern, state.firstTime);
-  const outlook = buildOutlook(results, state.buyPrice, state.prices);
+  lastOutlook = buildOutlook(results, state.buyPrice, state.prices);
   renderPatternBars(results);
-  renderChart(results, outlook);
-  renderBestTime(results, outlook);
+  renderChart(results, lastOutlook);
+  renderBestTime(results, lastOutlook);
 }
 
 /* ============================================================
@@ -993,6 +1324,15 @@ function initControls(){
     const v = buyPriceEl.value;
     state.buyPrice = v === "" ? null : Math.max(1, Math.round(Number(v)));
     saveState(); recomputeAndRender();
+  });
+
+  const distDialog = document.getElementById("distDialog");
+  document.getElementById("distClose").addEventListener("click", closeDistribution);
+  // A <dialog>'s own box is the backdrop's hit target, so a click that lands on
+  // the element itself rather than its contents came from outside the panel.
+  distDialog.addEventListener("click", (e) => { if(e.target === distDialog) closeDistribution(); });
+  distDialog.addEventListener("close", () => {
+    if(distChart){ distChart.destroy(); distChart = null; }
   });
 
   document.getElementById("shareBtn").addEventListener("click", () => {
