@@ -157,12 +157,6 @@
     text-transform:uppercase; letter-spacing:.02em;
   }
   .ledger-day-label.is-today{color:var(--gold-deep);}
-  .today-pill{
-    display:none;
-    font-size:9.5px; font-weight:800; letter-spacing:.04em; text-transform:none;
-    color:var(--gold-deep); background:var(--gold-tint);
-    border:1px solid #EFDCB4; border-radius:999px; padding:1px 6px;
-  }
   .ledger-cell input{width:100%; min-width:0; text-align:center; padding:8px 4px;}
   .ledger-cell.today input{border-color:var(--gold); box-shadow:0 0 0 3px var(--gold-tint);}
 
@@ -176,7 +170,6 @@
     }
     .ledger-head{text-align:center;}
     .ledger-day-label{justify-content:flex-start; font-size:12.5px; letter-spacing:.03em;}
-    .today-pill{display:inline-block;}
   }
 
   /* ---------- Pattern bars ---------- */
@@ -875,21 +868,16 @@ function buildLedger(){
     const label = document.createElement("div");
     label.className = "ledger-day-label" + (isToday ? " is-today" : "");
     label.textContent = day;
-    if(isToday){
-      const pill = document.createElement("span");
-      pill.className = "today-pill";
-      pill.textContent = "today";
-      label.appendChild(pill);
-    }
     grid.appendChild(label);
     HALF.forEach((half, halfIdx) => {
       const idx = dayIdx*2 + halfIdx;
+      const isNow = idx === todayIdx;
       const cell = document.createElement("div");
-      cell.className = "ledger-cell" + (idx === todayIdx ? " today" : "");
+      cell.className = "ledger-cell" + (isNow ? " today" : "");
       const input = document.createElement("input");
       input.type = "number";
       input.min = "0"; input.max = "9999"; input.inputMode = "numeric";
-      input.placeholder = "—";
+      input.placeholder = isNow ? "now" : "—";
       input.setAttribute("aria-label", day + " " + half + " price");
       input.dataset.idx = idx;
       input.value = state.prices[idx] != null ? state.prices[idx] : "";
