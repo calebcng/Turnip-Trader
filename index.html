@@ -317,10 +317,11 @@
       </label>
       <label class="field">
         Buy price (per turnip, Sunday)
-        <input type="number" id="buyPrice" min="1" max="9999" inputmode="numeric" placeholder="e.g. 102">
+        <input type="number" id="buyPrice" min="1" max="9999" inputmode="numeric" placeholder="e.g. 102, or blank">
       </label>
     </div>
     <p class="hint" id="firstTimeHint" style="display:none;">First-time islands are always forced into Small Spike. Nook's Cranny also secretly re-rolls the rate base (90–110) instead of using what you paid Daisy Mae.</p>
+    <p class="hint" id="unknownBuyHint" style="display:none;">Without a Sunday price, predictions use every possible buy price (90–110) and get sharper as you log more sell prices.</p>
   </section>
 
  <div class="layout">
@@ -346,7 +347,7 @@
     <p class="sub">Actual prices you've logged, plus the projected range for what's left of the week.</p>
     <div class="chart-wrap"><canvas id="priceChart"></canvas></div>
     <div class="chart-legend">
-      <span><i style="background:var(--ink-faint);"></i>Buy price</span>
+      <span id="buyPriceLegend"><i style="background:var(--ink-faint);"></i>Buy price</span>
       <span><i style="background:var(--purple-deep);"></i>Actual price</span>
       <span><i style="background:var(--gold-deep); border-bottom:2px dashed var(--gold-deep); height:0;"></i>Median</span>
       <span><i style="background:linear-gradient(to bottom, rgba(126,176,94,.6), rgba(155,114,176,.5));"></i>80% of outcomes</span>
@@ -639,28 +640,35 @@ function getPatternPriors(lastPattern, firstTime){
   return TRANSITION[Number(lastPattern)].slice();
 }
 
-// First-buy weeks force Small Spike and secretly re-roll the rate base in
-// [90, 110], independent of what Daisy Mae charged. Enumerate every possible
-// base so observed sell prices can still pin down the pattern.
-const FIRST_TIME_BASES = [];
-for(let b=90; b<=110; b++) FIRST_TIME_BASES.push(b);
+// Daisy Mae charges 90–110. First-buy weeks also secretly re-roll the rate
+// base in that range, independent of what she charged. Enumerate every
+// possible base so observed sell prices can still pin down the pattern
+// (and the hidden Sunday price, when it wasn't logged).
+const POSSIBLE_BASES = [];
+for(let b=90; b<=110; b++) POSSIBLE_BASES.push(b);
+
+function configsAcrossBases(pattern, obs, bases){
+  const configs = [];
+  const nBases = bases.length;
+  for(const base of bases){
+    const cfgs = CONFIG_GENERATORS[pattern](obs, base);
+    for(const c of cfgs){
+      configs.push({
+        priorWeight: c.priorWeight / nBases,
+        likelihood: c.likelihood,
+        ranges: c.ranges,
+        base,
+      });
+    }
+  }
+  return configs;
+}
 
 function configsForPattern(pattern, obs, buyPrice, firstTime){
-  if(firstTime && pattern === 3){
-    const configs = [];
-    const nBases = FIRST_TIME_BASES.length;
-    for(const base of FIRST_TIME_BASES){
-      const cfgs = CONFIG_GENERATORS[3](obs, base);
-      for(const c of cfgs){
-        configs.push({
-          priorWeight: c.priorWeight / nBases,
-          likelihood: c.likelihood,
-          ranges: c.ranges,
-          base,
-        });
-      }
-    }
-    return configs;
+  // First-time Small Spike ignores Daisy Mae's charge; a blank Sunday price
+  // is the same unknown-base problem on a normal island.
+  if(buyPrice == null || (firstTime && pattern === 3)){
+    return configsAcrossBases(pattern, obs, POSSIBLE_BASES);
   }
   return CONFIG_GENERATORS[pattern](obs, buyPrice).map(c => ({
     priorWeight: c.priorWeight,
@@ -891,10 +899,6 @@ function buildLedger(){
 
 function renderPatternBars(results){
   const wrap = document.getElementById("patternBars");
-  if(!state.buyPrice){
-    wrap.innerHTML = '<p class="empty-note">Enter your buy price to see pattern odds.</p>';
-    return;
-  }
   const active = results.filter(r => r.prob > 0.0001).sort((a,b) => b.prob - a.prob);
   if(active.length === 0){
     wrap.innerHTML = '<p class="empty-note">These prices don\'t match any known pattern yet — double check your entries.</p>';
@@ -916,18 +920,16 @@ function renderPatternBars(results){
 
 function renderChart(results, outlook){
   const canvas = document.getElementById("priceChart");
-  if(!state.buyPrice){
-    if(chart){ chart.destroy(); chart = null; }
-    return;
-  }
   if(typeof Chart === "undefined"){
     canvas.parentElement.innerHTML = '<p class="empty-note">Chart library failed to load — check your internet connection and reload the page.</p>';
     return;
   }
   const buy = state.buyPrice;
   const actual = [buy, ...state.prices.map(v => v)];
-  // Chart slot 0 is Sunday's buy price, slots 1..12 are the half-day sells.
+  // Chart slot 0 is Sunday's buy price (empty when unknown), slots 1..12 are the half-day sells.
   const known = [buy, ...state.prices];
+  const buyLegend = document.getElementById("buyPriceLegend");
+  if(buyLegend) buyLegend.style.display = buy != null ? "" : "none";
   const median = new Array(13).fill(null);
   const rMax = new Array(13).fill(null);
   const rMin = new Array(13).fill(null);
@@ -953,7 +955,6 @@ function renderChart(results, outlook){
     if(!touchesProjection) continue;
     for(const series of projected) series[i] = known[i];
   }
-  const buyLine = new Array(13).fill(buy);
   // Nested bands: the solid inner one covers 80% of outcomes, the faint outer
   // one runs on out to what's merely possible. Each band fills against its
   // neighbour, and Chart.js addresses fill targets by absolute dataset index.
@@ -961,43 +962,46 @@ function renderChart(results, outlook){
   const MEDIAN_DATASET = 2;
   const LIKELY_LOW_DATASET = 3;
 
+  const datasets = [
+    {
+      label: "Possible high", data: rMax, borderColor: "rgba(79,122,59,.28)",
+      backgroundColor: "rgba(126,176,94,.11)", borderWidth: 1, borderDash:[2,3],
+      pointRadius: 0, fill: LIKELY_HIGH_DATASET, tension: .15, spanGaps:false,
+    },
+    {
+      label: "Likely high", data: pHigh, borderColor: "rgba(79,122,59,.5)",
+      backgroundColor: "rgba(126,176,94,.28)", borderWidth: 1,
+      pointRadius: 0, fill: MEDIAN_DATASET, tension: .15, spanGaps:false,
+    },
+    {
+      label: "Median", data: median, borderColor: "#A8781F", borderWidth: 2,
+      borderDash:[6,4], pointRadius: 0, fill:false, tension:.15, spanGaps:false,
+    },
+    {
+      label: "Likely low", data: pLow, borderColor: "rgba(155,114,176,.55)",
+      backgroundColor: "rgba(155,114,176,.26)", borderWidth: 1,
+      pointRadius: 0, fill: MEDIAN_DATASET, tension:.15, spanGaps:false,
+    },
+    {
+      label: "Possible low", data: rMin, borderColor: "rgba(155,114,176,.3)",
+      backgroundColor: "rgba(155,114,176,.10)", borderWidth: 1, borderDash:[2,3],
+      pointRadius: 0, fill: LIKELY_LOW_DATASET, tension:.15, spanGaps:false,
+    },
+  ];
+  if(buy != null){
+    datasets.push({
+      label: "Buy price", data: new Array(13).fill(buy), borderColor: "#A79A85", borderWidth: 1.5,
+      borderDash:[2,4], pointRadius: 0, fill:false,
+    });
+  }
+  datasets.push({
+    label: "Actual price", data: actual, borderColor: "#6E4A82", backgroundColor:"#6E4A82",
+    borderWidth: 2.5, pointRadius: 3.5, pointBackgroundColor:"#6E4A82", fill:false,
+    spanGaps:false, tension:0,
+  });
   const data = {
     labels: CHART_LABELS,
-    datasets: [
-      {
-        label: "Possible high", data: rMax, borderColor: "rgba(79,122,59,.28)",
-        backgroundColor: "rgba(126,176,94,.11)", borderWidth: 1, borderDash:[2,3],
-        pointRadius: 0, fill: LIKELY_HIGH_DATASET, tension: .15, spanGaps:false,
-      },
-      {
-        label: "Likely high", data: pHigh, borderColor: "rgba(79,122,59,.5)",
-        backgroundColor: "rgba(126,176,94,.28)", borderWidth: 1,
-        pointRadius: 0, fill: MEDIAN_DATASET, tension: .15, spanGaps:false,
-      },
-      {
-        label: "Median", data: median, borderColor: "#A8781F", borderWidth: 2,
-        borderDash:[6,4], pointRadius: 0, fill:false, tension:.15, spanGaps:false,
-      },
-      {
-        label: "Likely low", data: pLow, borderColor: "rgba(155,114,176,.55)",
-        backgroundColor: "rgba(155,114,176,.26)", borderWidth: 1,
-        pointRadius: 0, fill: MEDIAN_DATASET, tension:.15, spanGaps:false,
-      },
-      {
-        label: "Possible low", data: rMin, borderColor: "rgba(155,114,176,.3)",
-        backgroundColor: "rgba(155,114,176,.10)", borderWidth: 1, borderDash:[2,3],
-        pointRadius: 0, fill: LIKELY_LOW_DATASET, tension:.15, spanGaps:false,
-      },
-      {
-        label: "Buy price", data: buyLine, borderColor: "#A79A85", borderWidth: 1.5,
-        borderDash:[2,4], pointRadius: 0, fill:false,
-      },
-      {
-        label: "Actual price", data: actual, borderColor: "#6E4A82", backgroundColor:"#6E4A82",
-        borderWidth: 2.5, pointRadius: 3.5, pointBackgroundColor:"#6E4A82", fill:false,
-        spanGaps:false, tension:0,
-      },
-    ]
+    datasets,
   };
   // Resolve a pointer event to the slot whose column it landed in. Index mode
   // means anywhere in the column counts, which matters on a phone where the
@@ -1094,9 +1098,12 @@ function openDistribution(slot){
   const nowPrice = nowIdx >= 0 ? state.prices[nowIdx] : null;
   const beats = nowPrice != null
     ? {price: nowPrice, label: "the <b>"+nowPrice+" Bells</b> you can sell for right now"}
-    : {price: state.buyPrice, label: "your <b>"+state.buyPrice+" Bell</b> buy price"};
-  document.getElementById("distFoot").innerHTML =
-    "Chance of beating " + beats.label + ": <b>" + fmtPct(distMass(dist, beats.price+1, dist.max)*100) + "</b>.";
+    : (state.buyPrice != null
+        ? {price: state.buyPrice, label: "your <b>"+state.buyPrice+" Bell</b> buy price"}
+        : null);
+  document.getElementById("distFoot").innerHTML = beats
+    ? "Chance of beating " + beats.label + ": <b>" + fmtPct(distMass(dist, beats.price+1, dist.max)*100) + "</b>."
+    : "";
 
   const buckets = bucketDistribution(dist);
   const datasets = [];
@@ -1158,10 +1165,6 @@ function bestTimeHero(icon, day, detail){
 
 function renderBestTime(results, outlook){
   const wrap = document.getElementById("bestTimeContent");
-  if(!state.buyPrice){
-    wrap.innerHTML = '<p class="empty-note">Enter your buy price to get a recommendation.</p>';
-    return;
-  }
   const nowIdx = todaySlotIndex();
   // Today's window is only a real offer once you've checked Nook's Cranny;
   // until then it's just another projection competing with the rest.
@@ -1251,19 +1254,47 @@ function renderBestTime(results, outlook){
     + '</p>';
 }
 
-function recomputeAndRender(){
+function survivingBases(results){
+  const set = new Set();
+  for(const r of results){
+    if(!(r.prob > 0)) continue;
+    for(const c of r.configs){
+      if(!(c.likelihood > 0) || c.base == null) continue;
+      set.add(c.base);
+    }
+  }
+  return [...set].sort((a,b) => a-b);
+}
+
+function renderSetupHints(results){
   document.getElementById("firstTimeHint").style.display = state.firstTime ? "block" : "none";
-  // Whatever the dialog is showing describes a forecast that no longer exists.
-  closeDistribution();
-  if(!state.buyPrice){
-    lastOutlook = emptyOutlook();
-    renderPatternBars([]);
-    renderChart([], lastOutlook);
-    renderBestTime([], lastOutlook);
+  const el = document.getElementById("unknownBuyHint");
+  if(state.buyPrice != null){
+    el.style.display = "none";
     return;
   }
+  el.style.display = "block";
+  const hasObs = state.prices.some(v => v != null);
+  const bases = survivingBases(results);
+  if(!hasObs || bases.length === 0){
+    el.textContent = "Without a Sunday price, predictions use every possible buy price (90–110) and get sharper as you log more sell prices.";
+    return;
+  }
+  const lo = bases[0], hi = bases[bases.length-1];
+  const stillFull = lo === POSSIBLE_BASES[0] && hi === POSSIBLE_BASES[POSSIBLE_BASES.length-1] && bases.length === POSSIBLE_BASES.length;
+  el.textContent = stillFull
+    ? "Possible Sunday prices: still 90–110."
+    : (lo === hi
+        ? "Possible Sunday prices given your logs: "+lo+"."
+        : "Possible Sunday prices given your logs: "+lo+"–"+hi+".");
+}
+
+function recomputeAndRender(){
+  // Whatever the dialog is showing describes a forecast that no longer exists.
+  closeDistribution();
   const results = computePosterior(state.buyPrice, state.prices, state.lastPattern, state.firstTime);
   lastOutlook = buildOutlook(results, state.buyPrice, state.prices);
+  renderSetupHints(results);
   renderPatternBars(results);
   renderChart(results, lastOutlook);
   renderBestTime(results, lastOutlook);
