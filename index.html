@@ -131,7 +131,12 @@
   /* ---------- Setup form ---------- */
   .field-row{display:flex; gap:16px; flex-wrap:wrap; margin-top:12px;}
   .field-row:first-of-type{margin-top:0;}
-  .setup-actions{display:flex;justify-content:flex-end;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);}
+  .setup-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+  .setup-head h2{margin-bottom:0;}
+  .setup-head .btn-danger{font-size:12px;padding:8px 10px;white-space:nowrap;}
+  .ledger-section{border-top:1px solid var(--line);margin-top:20px;padding-top:18px;}
+  .ledger-section h3{font-size:17px;color:var(--ink);}
+  .ledger-section .sub{margin:4px 0 16px;}
   label.field{
     display:flex; flex-direction:column; gap:6px;
     font-size:13.5px; font-weight:700; color:var(--ink-soft);
@@ -321,9 +326,14 @@
 </header>
 
 <main>
+ <div class="layout">
+  <div class="layout-col">
 
   <section class="card" id="setupCard">
-    <h2>This week's setup</h2>
+    <div class="setup-head">
+      <h2>This week's setup</h2>
+      <button type="button" class="btn-danger" id="clearBtn" aria-label="Clear all data">🗑️ Clear data</button>
+    </div>
     <div class="field-row">
       <label class="field">
         Last week's pattern
@@ -343,16 +353,11 @@
     </div>
     <p class="hint" id="firstTimeHint" style="display:none;">First-time islands are always forced into Small Spike. Nook's Cranny also secretly re-rolls the rate base (90–110) instead of using what you paid Daisy Mae.</p>
     <p class="hint" id="unknownBuyHint" style="display:none;">Without a Sunday price, predictions use every possible buy price (90–110) and get sharper as you log more sell prices.</p>
-    <div class="setup-actions"><button type="button" class="btn-danger" id="clearBtn">🗑️ Clear all data</button></div>
-  </section>
-
- <div class="layout">
-  <div class="layout-col">
-
-  <section class="card">
-    <h2>Sell prices — Nook's Cranny</h2>
-    <p class="sub">Leave a cell blank if you haven't checked yet.</p>
-    <div class="ledger-grid" id="ledgerGrid"></div>
+    <div class="ledger-section">
+      <h3>Sell prices — Nook's Cranny</h3>
+      <p class="sub">Leave a cell blank if you haven't checked yet.</p>
+      <div class="ledger-grid" id="ledgerGrid"></div>
+    </div>
   </section>
 
   <section class="card" id="resultsCard">
