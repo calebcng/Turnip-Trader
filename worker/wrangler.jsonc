@@ -6,7 +6,7 @@
     {
       "binding": "DB",
       "database_name": "turnip-trader-sync",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+      "database_id": "ef1f4db6-223f-4a0d-9951-1d4771eb31f0"
     }
   ],
   "vars": {
