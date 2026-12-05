@@ -153,7 +153,12 @@
     background:#FFFDF8;
     transition:border-color .15s, box-shadow .15s;
   }
-  select{font-family:'Nunito Sans', sans-serif; font-weight:700;}
+  select{
+    font-family:'Nunito Sans', sans-serif; font-weight:700;
+    appearance:none; padding-right:44px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%233a342e' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:right 16px center; background-size:16px 16px;
+  }
   input[type=number]:focus, select:focus{
     outline:none; border-color:var(--purple); box-shadow:0 0 0 3px var(--purple-tint);
   }
@@ -217,7 +222,7 @@
     #resultsCard .sub, .pattern-list{display:none;}
     .pattern-strip{display:block; margin-top:15px;}
     .pattern-strip-track{display:flex; height:24px; border-radius:8px; background:var(--paper-deep);}
-    .pattern-segment{position:relative; flex:none; min-width:8px; height:100%; padding:0; border:0; cursor:help; background:var(--segment-color);}
+    .pattern-segment{position:relative; flex:none; min-width:8px; height:100%; padding:0; border:0; border-radius:0; cursor:help; background:var(--segment-color);}
     .pattern-segment:first-child{border-radius:8px 0 0 8px;}
     .pattern-segment:last-child{border-radius:0 8px 8px 0;}
     .pattern-segment:only-child{border-radius:8px;}
