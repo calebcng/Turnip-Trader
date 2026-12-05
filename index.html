@@ -212,6 +212,25 @@
   .pattern-desc{font-size:12.5px; color:var(--ink-soft); margin-top:2px;}
   .pattern-bar-track{height:7px; border-radius:99px; background:var(--paper-deep); margin-top:7px; overflow:hidden;}
   .pattern-bar-fill{height:100%; border-radius:99px; transition:width .5s ease;}
+  .pattern-strip{display:none;}
+  @media (min-width:920px){
+    #resultsCard .sub, .pattern-list{display:none;}
+    .pattern-strip{display:block; margin-top:15px;}
+    .pattern-strip-track{display:flex; height:24px; border-radius:8px; background:var(--paper-deep);}
+    .pattern-segment{position:relative; flex:none; min-width:8px; height:100%; padding:0; border:0; cursor:help; background:var(--segment-color);}
+    .pattern-segment:first-child{border-radius:8px 0 0 8px;}
+    .pattern-segment:last-child{border-radius:0 8px 8px 0;}
+    .pattern-segment:only-child{border-radius:8px;}
+    .pattern-segment + .pattern-segment{box-shadow:-2px 0 0 var(--paper);}
+    .pattern-segment:focus-visible{outline:2px solid var(--ink); outline-offset:3px; z-index:2;}
+    .pattern-tooltip{display:none; position:absolute; bottom:calc(100% + 8px); left:0; width:max-content; max-width:min(320px, calc(100vw - 48px)); padding:9px 12px; border:1px solid var(--line); border-radius:8px; background:var(--paper); box-shadow:0 6px 20px rgba(0,0,0,.12); color:var(--ink); font-size:12.5px; line-height:1.4; text-align:left; white-space:normal; z-index:5; pointer-events:none;}
+    .pattern-segment:nth-last-child(-n+2) .pattern-tooltip{left:auto; right:0;}
+    .pattern-segment:hover .pattern-tooltip, .pattern-segment:focus-visible .pattern-tooltip{display:block;}
+    .pattern-strip-legend{display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:12px;}
+    .pattern-strip-item{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; white-space:nowrap;}
+    .pattern-strip-item .pattern-swatch{width:9px; height:9px;}
+    .pattern-strip-item .pattern-pct{font-size:12px; color:var(--ink-soft);}
+  }
   .empty-note{color:var(--ink-soft); font-size:14px; padding:6px 0;}
 
   /* ---------- Chart ---------- */
@@ -360,14 +379,14 @@
     </div>
   </section>
 
+  </div>
+  <div class="layout-col">
+
   <section class="card" id="resultsCard">
     <h2>Pattern odds</h2>
     <p class="sub">Every pattern with better than zero odds, ranked by likelihood.</p>
     <div id="patternBars"></div>
   </section>
-
-  </div>
-  <div class="layout-col">
 
   <section class="card">
     <h2>Price outlook</h2>
@@ -935,7 +954,7 @@ function renderPatternBars(results){
     wrap.innerHTML = '<p class="empty-note">These prices don\'t match any known pattern yet — double check your entries.</p>';
     return;
   }
-  wrap.innerHTML = active.map(r => {
+  const rows = active.map(r => {
     const pct = (r.prob*100);
     const pctLabel = pct < 1 && pct > 0 ? "<1%" : Math.round(pct)+"%";
     return '<div class="pattern-row">'
@@ -947,6 +966,20 @@ function renderPatternBars(results){
       + '</div>'
     + '</div>';
   }).join("");
+  const segments = active.map(r => {
+    const pct = r.prob*100;
+    const pctLabel = pct < 1 && pct > 0 ? "<1%" : Math.round(pct)+"%";
+    return '<button type="button" class="pattern-segment" style="width:'+pct+'%; --segment-color:'+PATTERN_COLOR[r.pattern]+'" aria-label="'+PATTERN_NAMES[r.pattern]+', '+pctLabel+'. '+PATTERN_DESC[r.pattern]+'">'
+      + '<span class="pattern-tooltip">'+PATTERN_DESC[r.pattern]+'</span>'
+      + '</button>';
+  }).join("");
+  const legend = active.map(r => {
+    const pct = r.prob*100;
+    const pctLabel = pct < 1 && pct > 0 ? "<1%" : Math.round(pct)+"%";
+    return '<span class="pattern-strip-item"><span class="pattern-swatch" style="background:'+PATTERN_COLOR[r.pattern]+'"></span><span>'+PATTERN_NAMES[r.pattern]+'</span><span class="pattern-pct">'+pctLabel+'</span></span>';
+  }).join("");
+  wrap.innerHTML = '<div class="pattern-list">'+rows+'</div>'
+    + '<div class="pattern-strip"><div class="pattern-strip-track" aria-label="Pattern odds">'+segments+'</div><div class="pattern-strip-legend">'+legend+'</div></div>';
 }
 
 function renderChart(results, outlook){
