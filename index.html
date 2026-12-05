@@ -48,9 +48,10 @@
     color:var(--ink);
     font-family:'Nunito Sans', system-ui, sans-serif;
     line-height:1.45;
-    padding-bottom:96px;
+    padding-bottom:190px;
   }
   a{color:var(--purple-deep);}
+  .sync-note,.sync-status{flex-basis:100%;text-align:center;font-size:12px;color:var(--ink-soft);margin:0;}
   h1,h2,h3{font-family:'Fredoka', system-ui, sans-serif; margin:0;}
   .mono{font-family:'JetBrains Mono', ui-monospace, monospace;}
 
@@ -221,8 +222,9 @@
     background:linear-gradient(to top, var(--paper) 60%, rgba(250,243,228,0));
   }
   .actions-bar-inner{
-    display:flex; gap:10px; background:var(--card); border:1px solid var(--line);
-    border-radius:99px; padding:6px; box-shadow:var(--shadow);
+    display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:6px 10px;
+    width:min(760px, 100%); background:var(--card); border:1px solid var(--line);
+    border-radius:18px; padding:10px; box-shadow:var(--shadow);
   }
   button{
     font-family:'Nunito Sans', sans-serif; font-weight:800; font-size:14px;
@@ -283,6 +285,8 @@
     .hero{padding:34px 16px 22px;}
     .card{padding:18px 16px 20px;}
     .ledger-grid{gap:8px;}
+    .actions-bar{padding:8px 8px calc(8px + env(safe-area-inset-bottom));}
+    .actions-bar button{font-size:12px;padding:8px 11px;}
   }
   @media (prefers-reduced-motion: reduce){
     *{transition:none !important;}
@@ -370,8 +374,12 @@
 
 <div class="actions-bar">
   <div class="actions-bar-inner">
-    <button class="btn-primary" id="shareBtn">🔗 Copy share link</button>
+    <p class="sync-status" id="syncStatus" role="status">Saved on this device only.</p>
+    <button class="btn-primary" id="syncBtn">🔄 Create private sync link</button>
+    <button class="btn-primary" id="shareBtn">🔗 Copy snapshot</button>
+    <button class="btn-primary" id="leaveSyncBtn" hidden>Leave sync</button>
     <button class="btn-danger" id="clearBtn">🗑️ Clear all data</button>
+    <p class="sync-note">Anyone with the private sync link can view and edit this week. Keep it private.</p>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -430,6 +438,8 @@ const TRANSITION = [
 const STATIONARY = [0.3463, 0.2474, 0.1476, 0.2588];
 
 const STORAGE_KEY = "acnh-turnip-prophet-v1";
+const SYNC_STORAGE_KEY = "turnip-trader-sync-v1";
+const SYNC_ENDPOINT = "https://turnip-trader-sync.little-wave-3b78.workers.dev";
 
 /* ============================================================
    STATE
@@ -461,13 +471,21 @@ function applyDecoded(d){
   const lp = (d.lastPattern===0||d.lastPattern) ? String(d.lastPattern) : "";
   state.lastPattern = /^[0-3]$/.test(lp) ? lp : "";
   state.firstTime = !!d.firstTime;
-  state.buyPrice = (typeof d.buyPrice === "number") ? d.buyPrice : null;
+  if(state.firstTime) state.lastPattern = "";
+  state.buyPrice = (Number.isInteger(d.buyPrice) && d.buyPrice >= 1 && d.buyPrice <= 9999) ? d.buyPrice : null;
   state.prices = Array.isArray(d.prices) && d.prices.length===12
-    ? d.prices.map(v => (typeof v === "number" ? v : null))
+    ? d.prices.map(v => (Number.isInteger(v) && v >= 0 && v <= 9999 ? v : null))
     : new Array(12).fill(null);
 }
 function saveState(){
   try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+  if(sync){
+    sync.dirty = true;
+    localEditSequence++;
+    persistSync();
+    setSyncStatus("Changes saved here. Syncing…");
+    scheduleSync();
+  }
 }
 
 /* ============================================================
@@ -1301,12 +1319,222 @@ function recomputeAndRender(){
 }
 
 /* ============================================================
+   PRIVATE URL SYNC
+   ============================================================ */
+let sync = null;
+let syncBusy = false;
+let syncTimer = null;
+let localEditSequence = 0;
+
+function copyState(value){ return JSON.parse(JSON.stringify(value)); }
+function sameValue(a, b){ return JSON.stringify(a) === JSON.stringify(b); }
+function isEmptyState(value){
+  return value.lastPattern === "" && !value.firstTime && value.buyPrice == null
+    && value.prices.every(v => v == null);
+}
+function syncLink(record){
+  return location.origin + location.pathname + "#sync=" + record.id + "." + record.secret;
+}
+function setSyncStatus(message){
+  document.getElementById("syncStatus").textContent = message;
+}
+function updateSyncControls(){
+  document.getElementById("syncBtn").textContent = sync ? "🔄 Copy private sync link" : "🔄 Create private sync link";
+  document.getElementById("leaveSyncBtn").hidden = !sync;
+}
+function persistSync(){
+  if(!sync) return;
+  sync.localState = copyState(state);
+  try{ localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(sync)); }catch(e){}
+}
+function readStoredSync(){
+  try{
+    const saved = JSON.parse(localStorage.getItem(SYNC_STORAGE_KEY) || "null");
+    if(saved && /^[A-Za-z0-9_-]{22}$/.test(saved.id) && /^[A-Za-z0-9_-]{43}$/.test(saved.secret)
+      && Number.isSafeInteger(saved.version) && Number.isSafeInteger(saved.epoch)
+      && saved.baseState && Array.isArray(saved.baseState.prices)
+      && saved.localState && Array.isArray(saved.localState.prices)) return saved;
+  }catch(e){}
+  return null;
+}
+function syncFromHash(){
+  const match = /^#sync=([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
+  return match ? {id:match[1], secret:match[2]} : null;
+}
+function renderLoadedState(){
+  document.getElementById("lastPattern").value = patternSelectValue();
+  document.getElementById("buyPrice").value = state.buyPrice == null ? "" : state.buyPrice;
+  buildLedger();
+  recomputeAndRender();
+}
+function scheduleSync(delay = 500){
+  clearTimeout(syncTimer);
+  if(sync) syncTimer = setTimeout(flushSync, delay);
+}
+async function syncRequest(method, record, body){
+  const response = await fetch(SYNC_ENDPOINT + "/v1/weeks/" + encodeURIComponent(record.id), {
+    method, cache:"no-store",
+    headers:{"Authorization":"Bearer " + record.secret, ...(body ? {"Content-Type":"application/json"} : {})},
+    ...(body ? {body:JSON.stringify(body)} : {})
+  });
+  const data = await response.json().catch(() => ({}));
+  if(!response.ok && response.status !== 409) throw new Error(response.status === 404 ? "Private link not found." : "Sync service unavailable.");
+  return {status:response.status, data};
+}
+function mergeStates(base, local, remote){
+  const result = copyState(remote);
+  const fields = ["pattern", "buyPrice", ...Array.from({length:12}, (_, i) => "price" + i)];
+  const get = (obj, key) => key === "pattern" ? [obj.lastPattern, obj.firstTime]
+    : key.startsWith("price") ? obj.prices[Number(key.slice(5))] : obj[key];
+  const put = (obj, key, value) => {
+    if(key === "pattern"){ obj.lastPattern = value[0]; obj.firstTime = value[1]; }
+    else if(key.startsWith("price")) obj.prices[Number(key.slice(5))] = value;
+    else obj[key] = value;
+  };
+  for(const key of fields){
+    const before = get(base, key), here = get(local, key), there = get(remote, key);
+    if(sameValue(here, before)) continue;
+    if(sameValue(there, before) || sameValue(here, there)){ put(result, key, here); continue; }
+    const label = key.startsWith("price") ? SLOT_LABELS[Number(key.slice(5))] + " price" : key === "buyPrice" ? "buy price" : "last week's pattern";
+    if(confirm("Both devices changed " + label + ". Keep this device's value?\nOK: this device · Cancel: other device")) put(result, key, here);
+  }
+  return result;
+}
+function receiveRemote(remote){
+  if(!sync) return;
+  if(remote.version === sync.version && remote.epoch === sync.epoch) return;
+  let next;
+  if(remote.epoch !== sync.epoch){
+    sync.pendingReset = false;
+    if(sync.dirty && !confirm("This week was cleared on another device. Use the cleared week?\nOK: use cleared week · Cancel: restore this device's entries")){
+      next = copyState(state);
+    }else{
+      next = copyState(remote.state);
+    }
+  }else if(sync.pendingReset){
+    if(confirm("Another device changed this week while you cleared it. Clear those changes too?")) next = copyState(state);
+    else { next = copyState(remote.state); sync.pendingReset = false; }
+  }else{
+    next = sync.dirty ? mergeStates(sync.baseState, state, remote.state) : copyState(remote.state);
+  }
+  sync.baseState = copyState(remote.state);
+  sync.version = remote.version;
+  sync.epoch = remote.epoch;
+  sync.dirty = !sameValue(next, remote.state) || sync.pendingReset;
+  state = next;
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+  persistSync();
+  renderLoadedState();
+  setSyncStatus(sync.dirty ? "Changes saved here. Syncing…" : "Synced across devices.");
+  if(sync.dirty) scheduleSync(0);
+}
+async function pollSync(){
+  if(!sync || syncBusy) return;
+  syncBusy = true;
+  try{
+    const {data} = await syncRequest("GET", sync);
+    receiveRemote(data);
+    if(sync && !sync.dirty) setSyncStatus("Synced across devices.");
+  }catch(e){ setSyncStatus(e.message + " Local changes are kept here."); }
+  finally{ syncBusy = false; }
+}
+async function flushSync(){
+  if(!sync || !sync.dirty || syncBusy) return;
+  syncBusy = true;
+  const record = sync;
+  const sentState = record.pendingReset
+    ? {lastPattern:"", firstTime:false, buyPrice:null, prices:new Array(12).fill(null)}
+    : copyState(state);
+  const sentSequence = localEditSequence;
+  const sentReset = !!record.pendingReset;
+  try{
+    const {status, data} = await syncRequest("PUT", record, {state:sentState, version:record.version, epoch:record.epoch, reset:sentReset});
+    if(sync !== record) return;
+    if(status === 409){ receiveRemote(data); return; }
+    record.baseState = copyState(sentState);
+    record.version = data.version;
+    record.epoch = data.epoch;
+    record.pendingReset = false;
+    record.dirty = localEditSequence !== sentSequence || !sameValue(state, sentState);
+    persistSync();
+    setSyncStatus(record.dirty ? "Changes saved here. Syncing…" : "Synced across devices.");
+    if(record.dirty) scheduleSync(0);
+  }catch(e){ setSyncStatus(e.message + " Changes remain on this device; retrying."); scheduleSync(5000); }
+  finally{ syncBusy = false; }
+}
+async function bootSync(){
+  const saved = readStoredSync();
+  const fromUrl = syncFromHash() || (!location.hash && !location.search && saved ? {id:saved.id, secret:saved.secret} : null);
+  if(!fromUrl || (sync && sync.id === fromUrl.id && sync.secret === fromUrl.secret)) return;
+  if(saved && saved.id === fromUrl.id && saved.secret === fromUrl.secret){
+    sync = saved;
+    state = copyState(saved.localState);
+    try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+    if(!location.hash) history.replaceState(null, "", syncLink(sync));
+    renderLoadedState();
+    updateSyncControls();
+    setSyncStatus(saved.dirty ? "Changes saved here. Syncing…" : "Checking for updates…");
+    await pollSync();
+    if(sync.dirty) scheduleSync(0);
+    return;
+  }
+  setSyncStatus("Opening private sync link…");
+  try{
+    const {data} = await syncRequest("GET", fromUrl);
+    if(!isEmptyState(state) && !confirm("Open this shared week and replace the data saved on this device?")){
+      history.replaceState(null, "", location.pathname);
+      setSyncStatus("Saved on this device only.");
+      return;
+    }
+    sync = {...fromUrl, version:data.version, epoch:data.epoch, baseState:copyState(data.state), dirty:false, pendingReset:false};
+    state = copyState(data.state);
+    try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+    persistSync();
+    renderLoadedState();
+    updateSyncControls();
+    setSyncStatus("Synced across devices.");
+  }catch(e){ setSyncStatus(e.message + " Open the link again to retry."); }
+}
+async function copyTextOrShowUrl(url){
+  try{
+    await navigator.clipboard.writeText(url);
+    showToast("Private sync link copied!");
+  }catch(e){
+    history.replaceState(null, "", url);
+    showToast("Copy the private link from the address bar.");
+  }
+}
+async function createOrCopySync(){
+  if(sync){ await copyTextOrShowUrl(syncLink(sync)); return; }
+  setSyncStatus("Creating private sync link…");
+  try{
+    const response = await fetch(SYNC_ENDPOINT + "/v1/weeks", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({state})});
+    if(!response.ok) throw new Error("Sync service unavailable.");
+    const data = await response.json();
+    sync = {id:data.id, secret:data.secret, version:data.version, epoch:data.epoch, baseState:copyState(state), dirty:false, pendingReset:false};
+    history.replaceState(null, "", syncLink(sync));
+    persistSync();
+    updateSyncControls();
+    setSyncStatus("Synced across devices.");
+    await copyTextOrShowUrl(syncLink(sync));
+  }catch(e){ setSyncStatus(e.message + " Your data is still saved on this device."); }
+}
+function leaveSync(){
+  clearTimeout(syncTimer);
+  sync = null;
+  try{ localStorage.removeItem(SYNC_STORAGE_KEY); }catch(e){}
+  history.replaceState(null, "", location.pathname);
+  updateSyncControls();
+  setSyncStatus("Saved on this device only.");
+}
+
+/* ============================================================
    EVENTS
    ============================================================ */
 function onPriceInput(e){
   const idx = Number(e.target.dataset.idx);
   const v = e.target.value;
-  state.prices[idx] = v === "" ? null : Math.max(0, Math.round(Number(v)));
+  state.prices[idx] = v === "" ? null : Math.min(9999, Math.max(0, Math.round(Number(v))));
   saveState();
   recomputeAndRender();
 }
@@ -1342,7 +1570,7 @@ function initControls(){
   });
   buyPriceEl.addEventListener("input", () => {
     const v = buyPriceEl.value;
-    state.buyPrice = v === "" ? null : Math.max(1, Math.round(Number(v)));
+    state.buyPrice = v === "" ? null : Math.min(9999, Math.max(1, Math.round(Number(v))));
     saveState(); recomputeAndRender();
   });
 
@@ -1355,9 +1583,14 @@ function initControls(){
     if(distChart){ distChart.destroy(); distChart = null; }
   });
 
+  document.getElementById("syncBtn").addEventListener("click", createOrCopySync);
+  document.getElementById("leaveSyncBtn").addEventListener("click", () => {
+    if(confirm("Leave this shared week? Its data will stay on this device.")) leaveSync();
+  });
+
   document.getElementById("shareBtn").addEventListener("click", () => {
     const payload = btoa(unescape(encodeURIComponent(JSON.stringify(state))));
-    const url = location.origin + location.pathname + "?data=" + payload;
+    const url = location.origin + location.pathname + "?data=" + encodeURIComponent(payload);
     if(navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(url).then(
         () => showToast("Share link copied!"),
@@ -1370,10 +1603,13 @@ function initControls(){
   });
 
   document.getElementById("clearBtn").addEventListener("click", () => {
-    if(!confirm("Clear all turnip data for this week? This can't be undone.")) return;
+    if(!confirm(sync ? "Clear this week on every connected device? This can't be undone." : "Clear all turnip data for this week? This can't be undone.")) return;
     state = {lastPattern:"", firstTime:false, buyPrice:null, prices:new Array(12).fill(null)};
-    try{ localStorage.removeItem(STORAGE_KEY); }catch(e){}
-    history.replaceState(null, "", location.pathname);
+    if(sync){ sync.pendingReset = true; saveState(); }
+    else{
+      try{ localStorage.removeItem(STORAGE_KEY); }catch(e){}
+      history.replaceState(null, "", location.pathname);
+    }
     lastPatternEl.value = "";
     buyPriceEl.value = "";
     buildLedger();
@@ -1389,6 +1625,13 @@ loadState();
 buildLedger();
 initControls();
 recomputeAndRender();
+updateSyncControls();
+bootSync();
+window.addEventListener("online", () => { if(sync) pollSync(); else bootSync(); });
+window.addEventListener("focus", pollSync);
+window.addEventListener("hashchange", bootSync);
+document.addEventListener("visibilitychange", () => { if(!document.hidden) pollSync(); });
+setInterval(() => { if(sync && !document.hidden) pollSync(); }, 15000);
 
 })();
 </script>

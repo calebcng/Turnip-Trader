@@ -1,0 +1,15 @@
+{
+  "name": "turnip-trader-sync",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-05",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "turnip-trader-sync",
+      "database_id": "ef1f4db6-223f-4a0d-9951-1d4771eb31f0"
+    }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://calebcng.github.io,http://localhost:5500,http://127.0.0.1:5500"
+  }
+}
