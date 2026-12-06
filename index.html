@@ -12,6 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <script src="vendor/chart-4.4.1.umd.js"></script>
+<link rel="stylesheet" href="trades.css">
 <style>
   :root{
     --paper:#FAF3E4;
@@ -348,13 +349,18 @@
 </header>
 
 <main>
+ <div class="trade-tabs" id="turnipTabs" role="tablist" aria-label="Turnip Trader views" hidden>
+   <button type="button" id="forecastTab" role="tab" aria-selected="true" aria-controls="forecastPanel">Forecast</button>
+   <button type="button" id="tradesTab" role="tab" aria-selected="false" aria-controls="tradesPanel" tabindex="-1">Trades</button>
+ </div>
+ <section id="forecastPanel" role="tabpanel" aria-labelledby="forecastTab">
  <div class="layout">
   <div class="layout-col">
 
   <section class="card" id="setupCard">
     <div class="setup-head">
       <h2>This week's setup</h2>
-      <button type="button" class="btn-danger" id="clearBtn" aria-label="Clear all data">🗑️ Clear data</button>
+      <button type="button" class="btn-danger" id="clearBtn" aria-label="Clear forecast">🗑️ Clear forecast</button>
     </div>
     <div class="field-row">
       <label class="field">
@@ -413,7 +419,10 @@
 
   </div>
  </div>
+ </section>
+ <section id="tradesPanel" role="tabpanel" aria-labelledby="tradesTab" hidden></section>
 </main>
+<dialog class="trade-dialog" id="tradeDialog" aria-labelledby="tradeDialogTitle"></dialog>
 
 <footer class="credit">Predictions are estimates from the community-reverse-engineered pattern algorithm — actual Nook's Cranny prices can still surprise you. Not affiliated with Nintendo.</footer>
 
@@ -1663,7 +1672,7 @@ function initControls(){
   });
 
   document.getElementById("clearBtn").addEventListener("click", () => {
-    if(!confirm(sync ? "Clear this week on every connected device? This can't be undone." : "Clear all turnip data for this week? This can't be undone.")) return;
+    if(!confirm(sync ? "Clear this week's forecast on every connected device? Your trades will be kept." : "Clear this week's forecast? Your trades will be kept.")) return;
     state = {lastPattern:"", firstTime:false, buyPrice:null, prices:new Array(12).fill(null)};
     if(sync){ sync.pendingReset = true; saveState(); }
     else{
@@ -1674,7 +1683,7 @@ function initControls(){
     buyPriceEl.value = "";
     buildLedger();
     recomputeAndRender();
-    showToast("All data cleared.");
+    showToast("Forecast cleared.");
   });
 }
 
@@ -1704,5 +1713,6 @@ setInterval(() => { if(sync && !document.hidden) pollSync(); }, 15000);
     });
   }
 </script>
+<script type="module" src="trades-ui.js"></script>
 </body>
 </html>

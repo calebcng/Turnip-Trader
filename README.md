@@ -13,6 +13,16 @@ Installation and offline support need HTTPS (or localhost for development). To t
 
 Chart.js 4.4.1 is bundled locally from the published npm package so charts work offline; its license is in `vendor/Chart.js-LICENSE.md`. When changing the pre-cached assets, bump the cache version in `sw.js`.
 
+## Trade profit
+
+Open **Trades** to log a purchase and any number of sales at different prices. Profit is sale proceeds minus the purchase cost of the turnips sold. Unsold turnips aren’t counted toward profit or loss, even when you close a week.
+
+**Start a new trade week** archives the current purchase and sales without changing lifetime profit. **Reset lifetime profit** keeps the current and past entries, but only sales recorded afterward count toward the lifetime total. **Clear forecast** does not affect trades.
+
+Trade history is saved in this browser or installed app, works offline, and is not included in private sync links or forecast snapshots. Clearing the browser’s site data removes the local trade history.
+
+Run `node --test tests/*.test.mjs` for the frontend logic tests.
+
 ## Private URL sync
 
 The **Create private sync link** button creates a shared week. Open the full link on another device to read and edit the same data without an account. The secret stays in the URL fragment, which the browser does not send to GitHub Pages; the app sends it to the sync Worker as a bearer token. Anyone with the full link can edit the week. **Leave sync** keeps a local copy. **Copy snapshot** makes a fixed, portable copy that does not update later.
