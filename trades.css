@@ -87,6 +87,7 @@
   font-size: 14px;
   min-height: 42px;
 }
+.trade-price-preview [data-profit]:not(:empty) { display: block; margin-top: 3px; }
 .trade-error { min-height: 18px; margin: 6px 0 0; color: var(--danger-deep); font-size: 13px; }
 .trade-error:empty { display: none; }
 @media (max-width: 600px) {
