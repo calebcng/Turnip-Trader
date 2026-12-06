@@ -1,9 +1,12 @@
 const appScope = new URL(self.registration.scope);
 const shell = new URL("index.html", appScope).href;
 const cachePrefix = `turnip-trader-pwa:${appScope.pathname}:`;
-const cacheName = `${cachePrefix}v1`;
+const cacheName = `${cachePrefix}v3`;
 const assets = new Set([
   "favicon.png",
+  "trades.css",
+  "trades-ui.js",
+  "trades.js",
   "manifest.webmanifest",
   "icons/turnip-180.png",
   "icons/turnip-192.png",

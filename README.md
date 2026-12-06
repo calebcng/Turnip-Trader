@@ -7,11 +7,21 @@ Static ACNH turnip price predictor. Open `index.html` or host the repository on 
 - **iPhone/iPad:** Open the hosted site in Safari, choose **Share → Add to Home Screen**, and leave **Open as Web App** enabled if offered.
 - **Android/desktop:** Use your browser’s **Install app** or **Add to Home screen** option.
 
-Visit the hosted site online once before using it offline. The calculator and charts then work offline using this device’s saved entries. Live private-link sync still needs a connection; reopen the full private sync link in the installed app if you want to link it to an existing week. The service worker does not cache sync API calls or token-bearing URLs.
+Visit the hosted site online once before using it offline. The calculator and charts then work offline using this device’s saved entries. Live private-link sync still needs a connection; in the installed app, open **Share → Join existing sync** and paste the existing private link to connect. The service worker does not cache sync API calls or token-bearing URLs.
 
 Installation and offline support need HTTPS (or localhost for development). To test under the GitHub Pages subpath, run `python3 -m http.server` from the directory containing this checkout, then open `http://localhost:8000/Turnip-Trader/` if the checkout is named `Turnip-Trader`.
 
 Chart.js 4.4.1 is bundled locally from the published npm package so charts work offline; its license is in `vendor/Chart.js-LICENSE.md`. When changing the pre-cached assets, bump the cache version in `sw.js`.
+
+## Trade profit
+
+Open **Trades** to log a purchase and any number of sales at different prices. Profit is sale proceeds minus the purchase cost of the turnips sold. Unsold turnips aren’t counted toward profit or loss, even when you close a week.
+
+**Start a new trade week** archives the current purchase and sales without changing lifetime profit. **Reset lifetime profit** keeps the current and past entries, but only sales recorded afterward count toward the lifetime total. **Clear forecast** does not affect trades.
+
+Trade history is saved in this browser or installed app, works offline, and is not included in private sync links or forecast snapshots. Clearing the browser’s site data removes the local trade history.
+
+Run `node --test tests/*.test.mjs` for the frontend logic tests.
 
 ## Private URL sync
 

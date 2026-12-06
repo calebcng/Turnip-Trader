@@ -12,6 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <script src="vendor/chart-4.4.1.umd.js"></script>
+<link rel="stylesheet" href="trades.css">
 <style>
   :root{
     --paper:#FAF3E4;
@@ -76,6 +77,7 @@
     display:flex;flex-direction:column;gap:4px;
   }
   .share-menu-panel button{width:100%;justify-content:flex-start;border-radius:10px;background:transparent;color:var(--ink);}
+  .share-menu-panel button[hidden]{display:none;}
   .share-menu-panel button:hover{background:var(--leaf-tint);}
   .sync-status,.sync-note{font-size:12px;color:var(--ink-soft);margin:4px 8px;}
   .sync-note{border-top:1px solid var(--line);padding-top:10px;}
@@ -294,6 +296,12 @@
     overflow:auto;
   }
   .dist-dialog::backdrop{background:rgba(58,50,38,.42);}
+  .join-dialog{width:min(420px, calc(100vw - 28px));}
+  .join-dialog h3{color:var(--purple-deep); margin-bottom:6px;}
+  .join-dialog p{font-size:14px; margin:0 0 12px;}
+  .join-dialog input{width:100%; font-size:16px;}
+  .join-actions{display:flex; justify-content:flex-end; gap:8px; margin-top:12px;}
+  #joinSyncFeedback:not(:empty){margin:8px 0 0;}
   .dist-head{display:flex; align-items:flex-start; justify-content:space-between; gap:12px;}
   .dist-heading{min-width:0;}
   .dist-head h3{font-size:18px; color:var(--purple-deep);}
@@ -335,6 +343,7 @@
     <div class="share-menu-panel">
       <p class="sync-status" id="syncStatus" role="status">Saved on this device only.</p>
       <button type="button" id="syncBtn">🔄 Create private sync link</button>
+      <button type="button" id="joinSyncBtn">Join existing sync</button>
       <button type="button" id="shareBtn">🔗 Copy snapshot</button>
       <button type="button" id="leaveSyncBtn" hidden>Leave sync</button>
       <p class="sync-note">Anyone with the private sync link can view and edit this week. Keep it private.</p>
@@ -348,13 +357,18 @@
 </header>
 
 <main>
+ <div class="trade-tabs" id="turnipTabs" role="tablist" aria-label="Turnip Trader views" hidden>
+   <button type="button" id="forecastTab" role="tab" aria-selected="true" aria-controls="forecastPanel">Forecast</button>
+   <button type="button" id="tradesTab" role="tab" aria-selected="false" aria-controls="tradesPanel" tabindex="-1">Trades</button>
+ </div>
+ <section id="forecastPanel" role="tabpanel" aria-labelledby="forecastTab">
  <div class="layout">
   <div class="layout-col">
 
   <section class="card" id="setupCard">
     <div class="setup-head">
       <h2>This week's setup</h2>
-      <button type="button" class="btn-danger" id="clearBtn" aria-label="Clear all data">🗑️ Clear data</button>
+      <button type="button" class="btn-danger" id="clearBtn" aria-label="Clear forecast">🗑️ Clear forecast</button>
     </div>
     <div class="field-row">
       <label class="field">
@@ -413,7 +427,10 @@
 
   </div>
  </div>
+ </section>
+ <section id="tradesPanel" role="tabpanel" aria-labelledby="tradesTab" hidden></section>
 </main>
+<dialog class="trade-dialog" id="tradeDialog" aria-labelledby="tradeDialogTitle"></dialog>
 
 <footer class="credit">Predictions are estimates from the community-reverse-engineered pattern algorithm — actual Nook's Cranny prices can still surprise you. Not affiliated with Nintendo.</footer>
 
@@ -430,6 +447,21 @@
   <div class="dist-chart-wrap"><canvas id="distChart"></canvas></div>
   <div class="chart-legend" id="distLegend"></div>
   <p class="dist-foot" id="distFoot"></p>
+</dialog>
+
+<dialog class="dist-dialog join-dialog" id="joinSyncDialog" aria-labelledby="joinSyncTitle">
+  <form id="joinSyncForm">
+    <h3 id="joinSyncTitle">Join existing sync</h3>
+    <p>On the device that’s already synced, open Share → Copy private sync link. Then paste it here.</p>
+    <label class="field" for="joinSyncLink">Private sync link
+      <input id="joinSyncLink" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" required aria-describedby="joinSyncFeedback">
+    </label>
+    <p id="joinSyncFeedback" role="status"></p>
+    <div class="join-actions">
+      <button type="button" id="joinSyncCancel">Cancel</button>
+      <button type="submit" id="joinSyncSubmit">Join sync</button>
+    </div>
+  </form>
 </dialog>
 
 <script>
@@ -1372,6 +1404,7 @@ function recomputeAndRender(){
    ============================================================ */
 let sync = null;
 let syncBusy = false;
+let syncConnecting = false;
 let syncTimer = null;
 let localEditSequence = 0;
 
@@ -1390,6 +1423,7 @@ function setSyncStatus(message){
 function updateSyncControls(){
   document.getElementById("syncBtn").textContent = sync ? "🔄 Copy private sync link" : "🔄 Create private sync link";
   document.getElementById("leaveSyncBtn").hidden = !sync;
+  document.getElementById("joinSyncBtn").hidden = Boolean(sync);
 }
 function persistSync(){
   if(!sync) return;
@@ -1406,9 +1440,18 @@ function readStoredSync(){
   }catch(e){}
   return null;
 }
-function syncFromHash(){
-  const match = /^#sync=([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
+function syncFromHash(hash){
+  const match = /^#sync=([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(hash);
   return match ? {id:match[1], secret:match[2]} : null;
+}
+function syncFromPastedLink(value){
+  try{
+    const url = new URL(value.trim());
+    const appPath = path => path.replace(/index\.html$/, "").replace(/\/$/, "");
+    if(url.origin !== location.origin || appPath(url.pathname) !== appPath(location.pathname)
+      || url.username || url.password || url.search) return null;
+    return syncFromHash(url.hash);
+  }catch(e){ return null; }
 }
 function renderLoadedState(){
   document.getElementById("lastPattern").value = patternSelectValue();
@@ -1513,8 +1556,8 @@ async function flushSync(){
 }
 async function bootSync(){
   const saved = readStoredSync();
-  const fromUrl = syncFromHash() || (!location.hash && !location.search && saved ? {id:saved.id, secret:saved.secret} : null);
-  if(!fromUrl || (sync && sync.id === fromUrl.id && sync.secret === fromUrl.secret)) return;
+  const fromUrl = syncFromHash(location.hash) || (!location.hash && !location.search && saved ? {id:saved.id, secret:saved.secret} : null);
+  if(syncConnecting || !fromUrl || (sync && sync.id === fromUrl.id && sync.secret === fromUrl.secret)) return;
   if(saved && saved.id === fromUrl.id && saved.secret === fromUrl.secret){
     sync = saved;
     state = copyState(saved.localState);
@@ -1529,20 +1572,28 @@ async function bootSync(){
   }
   setSyncStatus("Opening private sync link…");
   try{
-    const {data} = await syncRequest("GET", fromUrl);
-    if(!isEmptyState(state) && !confirm("Open this shared week and replace the data saved on this device?")){
-      history.replaceState(null, "", location.pathname);
-      setSyncStatus("Saved on this device only.");
-      return;
+    if(!await joinSharedWeek(fromUrl)){
+      history.replaceState(null, "", sync ? syncLink(sync) : location.pathname);
+      setSyncStatus(sync ? "Synced across devices." : "Saved on this device only.");
     }
-    sync = {...fromUrl, version:data.version, epoch:data.epoch, baseState:copyState(data.state), dirty:false, pendingReset:false};
+  }catch(e){ setSyncStatus(e.message + " Open the link again to retry."); }
+}
+async function joinSharedWeek(record){
+  syncConnecting = true;
+  try{
+    const {data} = await syncRequest("GET", record);
+    if(!isEmptyState(state) && !sameValue(state, data.state)
+      && !confirm("Open this shared week and replace the forecast data saved on this device?")) return false;
+    sync = {...record, version:data.version, epoch:data.epoch, baseState:copyState(data.state), dirty:false, pendingReset:false};
     state = copyState(data.state);
     try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+    history.replaceState(null, "", syncLink(sync));
     persistSync();
     renderLoadedState();
     updateSyncControls();
     setSyncStatus("Synced across devices.");
-  }catch(e){ setSyncStatus(e.message + " Open the link again to retry."); }
+    return true;
+  }finally{ syncConnecting = false; }
 }
 async function copyTextOrShowUrl(url){
   try{
@@ -1555,6 +1606,8 @@ async function copyTextOrShowUrl(url){
 }
 async function createOrCopySync(){
   if(sync){ await copyTextOrShowUrl(syncLink(sync)); return; }
+  if(syncConnecting) return;
+  syncConnecting = true;
   setSyncStatus("Creating private sync link…");
   try{
     const response = await fetch(SYNC_ENDPOINT + "/v1/weeks", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({state})});
@@ -1567,6 +1620,7 @@ async function createOrCopySync(){
     setSyncStatus("Synced across devices.");
     await copyTextOrShowUrl(syncLink(sync));
   }catch(e){ setSyncStatus(e.message + " Your data is still saved on this device."); }
+  finally{ syncConnecting = false; }
 }
 function leaveSync(){
   clearTimeout(syncTimer);
@@ -1644,6 +1698,56 @@ function initControls(){
   });
 
   document.getElementById("syncBtn").addEventListener("click", createOrCopySync);
+  const joinDialog = document.getElementById("joinSyncDialog");
+  const joinLink = document.getElementById("joinSyncLink");
+  const joinFeedback = document.getElementById("joinSyncFeedback");
+  const joinCancel = document.getElementById("joinSyncCancel");
+  const joinSubmit = document.getElementById("joinSyncSubmit");
+  const joinBtn = document.getElementById("joinSyncBtn");
+  const shareSummary = shareMenuEl.querySelector("summary");
+  joinBtn.addEventListener("click", () => {
+    joinLink.value = "";
+    joinLink.removeAttribute("aria-invalid");
+    joinFeedback.textContent = "";
+    joinDialog.showModal();
+  });
+  joinDialog.addEventListener("close", () => {
+    joinLink.value = "";
+    shareSummary.focus();
+  });
+  joinCancel.addEventListener("click", () => joinDialog.close());
+  joinDialog.addEventListener("cancel", e => { if(joinSubmit.disabled) e.preventDefault(); });
+  document.getElementById("joinSyncForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const record = syncFromPastedLink(joinLink.value);
+    if(!record){
+      joinLink.setAttribute("aria-invalid", "true");
+      joinFeedback.textContent = "Paste the full Turnip Trader private sync link, not a snapshot link.";
+      joinLink.focus();
+      return;
+    }
+    joinLink.removeAttribute("aria-invalid");
+    if(sync){ joinDialog.close(); return; }
+    if(syncConnecting){
+      joinFeedback.textContent = "Another sync connection is in progress. Try again in a moment.";
+      return;
+    }
+    joinCancel.disabled = joinSubmit.disabled = joinLink.readOnly = true;
+    joinFeedback.textContent = "Joining shared week…";
+    try{
+      if(await joinSharedWeek(record)){
+        joinDialog.close();
+        showToast("Synced across devices.");
+      }else{
+        joinFeedback.textContent = "Not joined. Your forecast is unchanged.";
+      }
+    }catch(e){
+      joinFeedback.textContent = e.message === "Private link not found."
+        ? e.message : "Couldn’t connect. Check your internet connection and try again.";
+    }finally{
+      joinCancel.disabled = joinSubmit.disabled = joinLink.readOnly = false;
+    }
+  });
   document.getElementById("leaveSyncBtn").addEventListener("click", () => {
     if(confirm("Leave this shared week? Its data will stay on this device.")) leaveSync();
   });
@@ -1663,7 +1767,7 @@ function initControls(){
   });
 
   document.getElementById("clearBtn").addEventListener("click", () => {
-    if(!confirm(sync ? "Clear this week on every connected device? This can't be undone." : "Clear all turnip data for this week? This can't be undone.")) return;
+    if(!confirm(sync ? "Clear this week's forecast on every connected device? Your trades will be kept." : "Clear this week's forecast? Your trades will be kept.")) return;
     state = {lastPattern:"", firstTime:false, buyPrice:null, prices:new Array(12).fill(null)};
     if(sync){ sync.pendingReset = true; saveState(); }
     else{
@@ -1674,7 +1778,7 @@ function initControls(){
     buyPriceEl.value = "";
     buildLedger();
     recomputeAndRender();
-    showToast("All data cleared.");
+    showToast("Forecast cleared.");
   });
 }
 
@@ -1704,5 +1808,6 @@ setInterval(() => { if(sync && !document.hidden) pollSync(); }, 15000);
     });
   }
 </script>
+<script type="module" src="trades-ui.js"></script>
 </body>
 </html>
