@@ -52,6 +52,8 @@ tabs.addEventListener("keydown", event => {
   selectTab(event.key === "Home" ? false : event.key === "End" ? true : event.target === forecastTab, true);
 });
 
+const purchaseCost = week => week.quantity * week.buyPrice;
+const salesTotal = totals => `<p class="trade-muted"><strong>Total sale proceeds: ${number(totals.revenue)} Bells</strong></p>`;
 const pastAttr = pastIndex => pastIndex === null ? "" : ` data-week="${pastIndex}"`;
 function saleList(week, pastIndex = null) {
   if (!week?.sales.length) return '<p class="trade-muted">No sales logged yet.</p>';
@@ -89,9 +91,11 @@ function render(notice = "") {
     <section class="card">
       <div class="trade-line"><h2>Purchase</h2><button class="${current ? "" : "btn-primary"}" type="button" data-action="purchase">${current ? "Edit purchase" : "Log purchase"}</button></div>
       <p class="trade-muted">${current ? `${number(current.quantity)} turnips × ${number(current.buyPrice)} Bells each` : "Set your buy quantity and price to start a trade week."}</p>
+      ${current ? `<p class="trade-muted"><strong>Total purchase cost: ${number(purchaseCost(current))} Bells</strong></p>` : ""}
     </section>
     <section class="card">
       <div class="trade-line"><h2>Sales</h2><button class="btn-primary" type="button" data-action="sale"${totals.remaining ? "" : " disabled"}>+ Add sale</button></div>
+      ${current?.sales.length ? salesTotal(totals) : ""}
       ${saleList(current)}
     </section>
     <details class="card trade-history"${openHistory ? " open" : ""}>
@@ -102,6 +106,8 @@ function render(notice = "") {
           <summary>${date.format(new Date(week.openedAt))} · <strong class="${tone(past.profit).trim()}">${signed(past.profit)} Bells</strong></summary>
           <div class="trade-line"><p class="trade-muted">${number(week.quantity)} bought at ${number(week.buyPrice)} Bells · ${number(past.sold)} sold</p>
           <button type="button" data-action="purchase" data-week="${index}">Edit purchase</button></div>
+          <p class="trade-muted"><strong>Total purchase cost: ${number(purchaseCost(week))} Bells</strong></p>
+          ${week.sales.length ? salesTotal(past) : ""}
           ${saleList(week, index)}
         </details>`;
       }).reverse().join("") : '<p class="trade-muted">Archived trading weeks will appear here.</p>'}
@@ -172,18 +178,48 @@ function openDialog(title, fields, submitLabel, onSubmit, notice, { danger = fal
   return form;
 }
 
+const amountPreview = (withProfit = false) => `
+  <div class="trade-price-preview" role="status">
+    <strong data-total></strong>
+    ${withProfit ? '<span data-profit></span>' : ""}
+  </div>`;
+
+function bindAmountPreview(form, label, buyPrice = null) {
+  const { quantity, price } = form.elements;
+  const total = form.querySelector("[data-total]");
+  const profit = form.querySelector("[data-profit]");
+  const update = () => {
+    if (!quantity.validity.valid || !price.validity.valid) {
+      total.textContent = "Enter a valid quantity and price to see the total.";
+      if (profit) profit.textContent = "";
+      return;
+    }
+    const count = fieldNumber(quantity);
+    const unitPrice = fieldNumber(price);
+    total.textContent = `${label}: ${number(count * unitPrice)} Bells`;
+    if (profit) {
+      const net = count * (unitPrice - buyPrice);
+      profit.textContent = `${net < 0 ? "Net loss" : "Net profit"}: ${signed(net)} Bells`;
+    }
+  };
+  form.addEventListener("input", update);
+  update();
+}
+
 function purchaseSheet(pastIndex, week) {
   const suggestion = document.getElementById("buyPrice").valueAsNumber;
   const validSuggestion = Number.isInteger(suggestion) && suggestion >= 1 && suggestion <= MAX_PRICE;
   const fields = `
     <p class="trade-muted">${week?.sales.length ? "Changing the purchase price recalculates profit for this week’s sales." : "Save what you actually paid. Forecast changes won’t affect it."}</p>
     <div class="field-row">
-      <label class="field">Turnips bought<input name="quantity" type="number" min="1" max="${MAX_QUANTITY}" step="1" inputmode="numeric" required value="${week?.quantity ?? ""}"></label>
+      <label class="field">Turnips bought<input name="quantity" type="number" min="${Math.max(1, weekTotals(week).sold)}" max="${MAX_QUANTITY}" step="1" inputmode="numeric" required value="${week?.quantity ?? ""}"></label>
       <label class="field">Buy price (Bells each)<input name="price" type="number" min="1" max="${MAX_PRICE}" step="1" inputmode="numeric" required value="${week?.buyPrice ?? (validSuggestion ? suggestion : "")}"></label>
-    </div>`;
-  openDialog(week ? "Edit purchase" : "Log purchase", fields, "Save purchase", form =>
+    </div>
+    ${amountPreview()}`;
+  const form = openDialog(week ? "Edit purchase" : "Log purchase", fields, "Save purchase", form =>
     savePurchase(state, fieldNumber(form.elements.quantity), fieldNumber(form.elements.price), new Date(), pastIndex),
   "Purchase saved.", { action: "purchase" });
+  bindAmountPreview(form, "Total purchase cost");
 }
 
 function saleSheet(pastIndex, week, sale) {
@@ -196,22 +232,12 @@ function saleSheet(pastIndex, week, sale) {
       <label class="field">Turnips sold<input name="quantity" type="number" min="1" max="${max}" step="1" inputmode="numeric" required value="${sale?.quantity ?? max}"></label>
       <label class="field">Sale price (Bells each)<input name="price" type="number" min="0" max="${MAX_PRICE}" step="1" inputmode="numeric" required value="${sale?.price ?? ""}"></label>
     </div>
-    <p class="trade-price-preview" role="status"></p>
+    ${amountPreview(true)}
     ${sale ? '<button class="btn-danger" type="button" data-delete>Delete sale</button>' : ""}`;
   const form = openDialog(sale ? "Edit sale" : "Log a sale", fields, "Save sale", f =>
     saveSale(state, fieldNumber(f.elements.quantity), fieldNumber(f.elements.price), sale?.id ?? null, pastIndex),
   "Sale saved.", { action: "sale" });
-  const preview = form.querySelector(".trade-price-preview");
-  const updatePreview = () => {
-    if (!form.elements.quantity.validity.valid || !form.elements.price.validity.valid) {
-      preview.textContent = "Enter a valid quantity and price to see the result.";
-      return;
-    }
-    const net = fieldNumber(form.elements.quantity) * (fieldNumber(form.elements.price) - week.buyPrice);
-    preview.textContent = `${net < 0 ? "Net loss" : "Net profit"}: ${signed(net)} Bells`;
-  };
-  form.addEventListener("input", updatePreview);
-  updatePreview();
+  bindAmountPreview(form, "Total sale proceeds", week.buyPrice);
   form.querySelector("[data-delete]")?.addEventListener("click", () => {
     openDialog("Delete this sale?", '<p class="trade-muted">This returns its turnips to the week’s unsold quantity and updates profit totals.</p>',
       "Delete sale", () => removeSale(state, sale.id, pastIndex), "Sale deleted.",
