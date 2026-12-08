@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --experimental-sqlite --test"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

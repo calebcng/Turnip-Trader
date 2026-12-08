@@ -6,3 +6,9 @@ CREATE TABLE IF NOT EXISTS weeks (
   epoch INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 );
+-- Additive migration for existing installations; leaves forecasts untouched.
+CREATE TABLE IF NOT EXISTS trade_ledgers (
+  week_id TEXT PRIMARY KEY REFERENCES weeks(id),
+  state_json TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK (version > 0)
+);

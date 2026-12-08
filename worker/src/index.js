@@ -1,4 +1,7 @@
+import { readTrades } from "../../trades.js";
+
 const MAX_BODY_BYTES = 4096;
+const MAX_LEDGER_BYTES = 512 * 1024;
 const ID_RE = /^[A-Za-z0-9_-]{20,30}$/;
 const SECRET_RE = /^[A-Za-z0-9_-]{40,50}$/;
 
@@ -42,9 +45,9 @@ async function sha256(value) {
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function bodyJson(request) {
+async function bodyJson(request, maxBytes = MAX_BODY_BYTES) {
   const declared = Number(request.headers.get('Content-Length') || 0);
-  if (declared > MAX_BODY_BYTES) return { error: 'too_large' };
+  if (declared > maxBytes) return { error: 'too_large' };
   if (!request.body) return { error: 'invalid_json' };
   const reader = request.body.getReader();
   const chunks = [];
@@ -53,7 +56,7 @@ async function bodyJson(request) {
     const step = await reader.read();
     if (step.done) break;
     size += step.value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel();
       return { error: 'too_large' };
     }
@@ -66,6 +69,35 @@ async function bodyJson(request) {
   catch { return { error: 'invalid_json' }; }
 }
 
+async function tradeRoute(request, env, id, secretHash) {
+  const read = () => env.DB.prepare(
+    'SELECT t.state_json, t.version FROM weeks w LEFT JOIN trade_ledgers t ON t.week_id = w.id WHERE w.id = ? AND w.secret_hash = ?'
+  ).bind(id, secretHash).first();
+  const respond = (row, status = 200) => row
+    ? reply(request, env, { state: row.state_json ? JSON.parse(row.state_json) : null, version: row.version ?? 0 }, status)
+    : reply(request, env, { error: 'not_found' }, 404);
+  const current = await read();
+  if (!current || request.method === 'GET') return respond(current);
+  const body = await bodyJson(request, MAX_LEDGER_BYTES);
+  if (body.error) return reply(request, env, { error: body.error }, body.error === 'too_large' ? 413 : 400);
+  const { state, version } = body.value || {};
+  const encoded = JSON.stringify(state);
+  try {
+    if (!state || !Number.isSafeInteger(version) || version < 0) throw new Error();
+    readTrades(encoded);
+  } catch { return reply(request, env, { error: 'invalid_trade_ledger' }, 400); }
+  if ((current.version ?? 0) !== version) return respond(current, 409);
+  // Guard both the first upload and updates. A stale device cannot overwrite another's work.
+  const written = version === 0
+    ? await env.DB.prepare(
+      'INSERT INTO trade_ledgers (week_id, state_json, version) SELECT id, ?, 1 FROM weeks WHERE id = ? AND secret_hash = ? ON CONFLICT(week_id) DO NOTHING RETURNING state_json, version'
+    ).bind(encoded, id, secretHash).first()
+    : await env.DB.prepare(
+      'UPDATE trade_ledgers SET state_json = ?, version = version + 1 WHERE week_id = ? AND version = ? AND EXISTS (SELECT 1 FROM weeks WHERE id = ? AND secret_hash = ?) RETURNING state_json, version'
+    ).bind(encoded, id, version, id, secretHash).first();
+  return written ? respond(written) : respond(await read(), 409);
+}
+
 async function route(request, env) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(request, env) });
   const origin = request.headers.get('Origin');
@@ -73,7 +105,8 @@ async function route(request, env) {
   if (origin && !allowed.includes(origin)) return reply(request, env, { error: 'forbidden_origin' }, 403);
 
   const parts = new URL(request.url).pathname.split('/').filter(Boolean);
-  if (parts[0] !== 'v1' || parts[1] !== 'weeks' || parts.length > 3) return reply(request, env, { error: 'not_found' }, 404);
+  const isTrade = parts.length === 4 && parts[3] === 'trades';
+  if (parts[0] !== 'v1' || parts[1] !== 'weeks' || (parts.length > 3 && !isTrade)) return reply(request, env, { error: 'not_found' }, 404);
 
   if (parts.length === 2 && request.method === 'POST') {
     const body = await bodyJson(request);
@@ -87,13 +120,14 @@ async function route(request, env) {
     return reply(request, env, { id, secret, state: body.value.state, version: 1, epoch: 0, updatedAt: now }, 201);
   }
 
-  if (parts.length !== 3 || !ID_RE.test(parts[2]) || !['GET', 'PUT'].includes(request.method)) {
+  if ((parts.length !== 3 && !isTrade) || !ID_RE.test(parts[2]) || !['GET', 'PUT'].includes(request.method)) {
     return reply(request, env, { error: 'not_found' }, 404);
   }
   const id = parts[2];
   const match = /^Bearer ([A-Za-z0-9_-]+)$/.exec(request.headers.get('Authorization') || '');
   if (!match || !SECRET_RE.test(match[1])) return reply(request, env, { error: 'not_found' }, 404);
   const secretHash = await sha256(match[1]);
+  if (isTrade) return tradeRoute(request, env, id, secretHash);
   const read = () => env.DB.prepare('SELECT state_json, version, epoch, updated_at FROM weeks WHERE id = ? AND secret_hash = ?').bind(id, secretHash).first();
 
   if (request.method === 'GET') {
