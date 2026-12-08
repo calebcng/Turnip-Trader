@@ -250,8 +250,6 @@ panel.addEventListener("click", event => {
   const syncButton = event.target.closest("button[data-trade-sync]");
   if (syncButton) {
     const action = syncButton.dataset.tradeSync;
-    if (action === "enable") void tradeSync.enable();
-    if (action === "retry") void tradeSync.sync();
     if (action === "shared" || action === "local") void tradeSync.resolve(action === "local");
     if (action === "backup") {
       const backup = tradeSync.view().backup;
@@ -310,9 +308,7 @@ function renderTradeSync() {
   if (wrap.dataset.signature !== signature) {
     wrap.dataset.signature = signature;
     wrap.innerHTML = `<p class="trade-muted" role="status"></p>
-      ${view.linked && !view.attached ? '<button type="button" data-trade-sync="enable">Sync trades</button><p class="trade-muted">Anyone with this private sync link can view and edit shared trades. Forecast snapshots don’t include trades.</p>' : ""}
-      ${!view.linked ? '<p class="trade-muted">Create or join a private sync link from Forecast → Share to sync trades.</p>' : ""}
-      ${view.attached ? '<button type="button" data-trade-sync="retry">Check trade sync</button>' : ""}
+      ${!view.linked ? '<p class="trade-muted">Create or join a private sync link under Forecast → Share to sync both Forecast and Trades.</p>' : ""}
       ${view.conflict ? '<div class="trade-line"><button type="button" data-trade-sync="shared">Use shared trades</button><button type="button" data-trade-sync="local">Use this device’s trades</button></div>' : ""}
       ${view.backup ? '<button type="button" data-trade-sync="backup">Download trade backup</button>' : ""}`;
     wrap.querySelectorAll("button:not([data-trade-sync=backup])").forEach(button => { button.disabled = view.busy; });
@@ -346,8 +342,8 @@ window.addEventListener("storage", event => {
 });
 dialog.addEventListener("close", refreshTradeSync);
 window.addEventListener("online", () => void tradeSync.sync());
-window.addEventListener("focus", () => { if (!panel.hidden) void tradeSync.sync(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !panel.hidden) void tradeSync.sync(); });
-setInterval(() => { if (!document.hidden && !panel.hidden) void tradeSync.sync(); }, 15000);
+window.addEventListener("focus", () => { void tradeSync.sync(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) void tradeSync.sync(); });
+setInterval(() => { if (!document.hidden) void tradeSync.sync(); }, 15000);
 connectTrades();
 tabs.hidden = false;

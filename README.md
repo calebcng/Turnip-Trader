@@ -19,13 +19,13 @@ Open **Trades** to log a purchase and any number of sales at different prices. P
 
 **Start a new trade week** archives the current purchase and sales without changing lifetime profit. **Reset lifetime profit** keeps the current and past entries, but only sales recorded afterward count toward the lifetime total. **Clear forecast** does not affect trades.
 
-Trades work offline. To sync, join the same private link on each device, then open **Trades → Trade settings → Sync trades** on each. The first device uploads its trade ledger after you confirm. If a shared ledger already exists, the app keeps your original device-only entries separate rather than combining possibly duplicated trades. If two connected devices edit before syncing, choose which version to use; the other version can be downloaded as a backup. Forecast snapshots do not include trades. Anyone with the private link can view and edit a shared trade ledger. Clearing the forecast does not clear shared trades.
+Trades work offline. The same private sync link automatically syncs both Forecast and Trades; there’s no separate Trades setup. Open the device that has trade history online to bring its existing ledger into sync. If two devices already have different trade histories, or edit the shared ledger before receiving the other’s changes, the app asks which version to use and keeps the other as a downloadable backup. It retains the original device-only ledger and won’t upload it to a different private link. Leaving a link switches back to the device-only ledger; rejoin to reopen the shared one. Forecast snapshots don’t include trades, and clearing the forecast does not clear shared trades.
 
 Run `node --test tests/*.test.mjs` for the frontend logic tests.
 
 ## Private URL sync
 
-The **Create private sync link** button creates a shared week. Open the full link on another device to read and edit the same data without an account. The secret stays in the URL fragment, which the browser does not send to GitHub Pages; the app sends it to the sync Worker as a bearer token. Anyone with the full link can edit the week. **Leave sync** keeps a local copy. **Copy snapshot** makes a fixed, portable copy that does not update later.
+The **Create private sync link** button creates a shared forecast and trade space. Open the full link on another device to read and edit both without an account. The secret stays in the URL fragment, which the browser does not send to GitHub Pages; the app sends it to the sync Worker as a bearer token. Anyone with the full link can view and edit the forecast and trade history. **Leave sync** keeps a local copy of the forecast. **Copy snapshot** makes a fixed, portable copy that does not update later.
 
 The frontend uses the deployed Worker at `https://turnip-trader-sync.little-wave-3b78.workers.dev`. To use a different Worker URL, change `SYNC_ENDPOINT` in `index.html` before publishing.
 

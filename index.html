@@ -346,7 +346,7 @@
       <button type="button" id="joinSyncBtn">Join existing sync</button>
       <button type="button" id="shareBtn">🔗 Copy snapshot</button>
       <button type="button" id="leaveSyncBtn" hidden>Leave sync</button>
-      <p class="sync-note">Anyone with the private sync link can view and edit this week. Keep it private.</p>
+      <p class="sync-note">Anyone with the private sync link can view and edit the forecast and trade history. Keep it private.</p>
     </div>
   </details>
   <div class="hero-inner">
@@ -452,7 +452,7 @@
 <dialog class="dist-dialog join-dialog" id="joinSyncDialog" aria-labelledby="joinSyncTitle">
   <form id="joinSyncForm">
     <h3 id="joinSyncTitle">Join existing sync</h3>
-    <p>On the device that’s already synced, open Share → Copy private sync link. Then paste it here.</p>
+    <p>On the device that’s already synced, open Share → Copy private sync link. Then paste it here to sync both Forecast and Trades.</p>
     <label class="field" for="joinSyncLink">Private sync link
       <input id="joinSyncLink" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" required aria-describedby="joinSyncFeedback">
     </label>
@@ -1753,7 +1753,7 @@ function initControls(){
     }
   });
   document.getElementById("leaveSyncBtn").addEventListener("click", () => {
-    if(confirm("Leave this shared week? Its data will stay on this device.")) leaveSync();
+    if(confirm("Leave this private sync link? Your forecast stays on this device. Shared trades are available again if you rejoin.")) leaveSync();
   });
 
   document.getElementById("shareBtn").addEventListener("click", () => {

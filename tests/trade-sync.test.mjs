@@ -34,20 +34,41 @@ function harness() {
     },
   };
 }
-test("existing local histories are preserved and scoped to the chosen link", async () => {
+test("connecting the private link starts Trades automatically; empty devices don’t seed the cloud", async () => {
+  const h = harness();
+  const first = h.device(purchase(500)), second = h.device();
+  second.client.setConnection(link);
+  await h.time();
+  assert.equal(h.server.size, 0);
+  assert.equal(second.client.view().status, "No trades to sync yet.");
+  first.client.setConnection(link);
+  await h.time();
+  assert.equal(h.server.get(link.id).state.current.quantity, 500);
+  await second.client.sync();
+  assert.equal(second.client.snapshot().state.current.quantity, 500);
+  assert.equal(second.client.view().conflict, false);
+});
+
+test("different existing device ledgers are preserved and cannot leak to another link", async () => {
   const h = harness();
   const first = h.device(purchase(500)), second = h.device(purchase(250));
   first.client.setConnection(link);
+  await h.time();
   second.client.setConnection(link);
-  assert.equal(h.fetchCount, 0);
-  await first.client.enable();
-  await second.client.enable();
+  await h.time();
+  assert.equal(second.client.view().conflict, true);
+  assert.equal(second.client.snapshot().state.current.quantity, 250);
+  assert.equal(h.server.get(link.id).state.current.quantity, 500);
+  await second.client.resolve(false);
   assert.equal(second.client.snapshot().state.current.quantity, 500);
   assert.equal(JSON.parse(second.storage.getItem(TRADE_STORAGE_KEY)).current.quantity, 250);
   assert.equal(second.client.view().backup.current.quantity, 250);
   second.client.setConnection({ ...link, id: "c".repeat(22) });
-  assert.equal(second.client.snapshot().state.current.quantity, 250);
+  await h.time();
+  assert.equal(second.client.snapshot().state.current, null);
   assert.equal(h.server.size, 1);
+  second.client.setConnection(null);
+  assert.equal(second.client.snapshot().state.current.quantity, 250);
   second.client.setConnection(link);
   await h.time();
   assert.equal(second.client.snapshot().state.current.quantity, 500);
@@ -57,9 +78,9 @@ test("offline sales retry and archiving and lifetime reset reach a second device
   const h = harness();
   const a = h.device(purchase(500)), b = h.device();
   a.client.setConnection(link);
+  await h.time();
   b.client.setConnection(link);
-  await a.client.enable();
-  await b.client.enable();
+  await h.time();
   a.online(false);
   const before = a.client.snapshot();
   a.client.save(before, saveSale(before.state, 125, 150));
@@ -83,9 +104,9 @@ test("conflicting offline changes do not overwrite the cloud; choosing shared ke
   const h = harness();
   const a = h.device(purchase(500)), b = h.device();
   a.client.setConnection(link);
+  await h.time();
   b.client.setConnection(link);
-  await a.client.enable();
-  await b.client.enable();
+  await h.time();
   for (const [device, quantity] of [[a, 150], [b, 200]]) {
     const before = device.client.snapshot();
     device.client.save(before, saveSale(before.state, quantity, 150));

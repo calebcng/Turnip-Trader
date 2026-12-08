@@ -1,10 +1,11 @@
 import { TRADE_STORAGE_KEY, emptyTrades, readTrades } from "./trades.js";
 
+const IMPORTED_LINK_KEY = `${TRADE_STORAGE_KEY}.imported-link`;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export function tradeSyncDecision(record, remote) {
   if (same(record.local, remote.state)) return "read";
-  if (same(record.local, record.base)) return "read";
+  if (same(record.local, record.base) || (record.base === null && same(record.local, emptyTrades()))) return "read";
   if (same(remote.state, record.base)) return "write";
   return "conflict";
 }
@@ -84,38 +85,34 @@ export function createTradeSync({ storage, fetcher, notify, confirm }) {
     conflict = null;
     status = "Trades synced across devices.";
   }
-  async function enable() {
-    await exclusive(async (active, lockedKey) => {
-      if (tracked()) return;
-      const original = storage.getItem(TRADE_STORAGE_KEY);
-      const local = readTrades(original);
-      const remote = await request(active, "GET");
-      if (connection !== active || storage.getItem(TRADE_STORAGE_KEY) !== original || tracked()) return;
-      if (remote.state) {
-        const different = original && !same(local, emptyTrades()) && !same(local, remote.state);
-        if (different && !confirm("Open the shared trade ledger? Your existing on-device ledger will be kept separately and available to download.")) return;
-        setSynced(lockedKey, remote, {}, different ? local : undefined);
-      } else {
-        if (!confirm("Share this device’s current and past trades, including lifetime profit, with anyone who has this private sync link?")) return;
-        storage.setItem(lockedKey, JSON.stringify({ version: 0, base: null, local }));
-        status = "Trades saved here. Syncing…";
-      }
-    });
-    await sync();
+  function importDeviceLedger(active, lockedKey) {
+    const owner = storage.getItem(IMPORTED_LINK_KEY);
+    // Keep the old device-only ledger intact and never publish it to a second private link.
+    const local = owner && owner !== active.id ? emptyTrades() : readTrades(storage.getItem(TRADE_STORAGE_KEY));
+    if (!owner && !same(local, emptyTrades())) storage.setItem(IMPORTED_LINK_KEY, active.id);
+    const raw = JSON.stringify({ version: 0, base: null, local });
+    storage.setItem(lockedKey, raw);
+    notify();
+    return raw;
   }
   async function sync() {
     if (!connection || busy) return;
-    try { if (!tracked()) return; } catch { return; }
     await exclusive(async (active, lockedKey) => {
-      const raw = storage.getItem(lockedKey);
-      if (raw === null) return;
+      const raw = storage.getItem(lockedKey) ?? importDeviceLedger(active, lockedKey);
       const record = readRecord(raw);
       const remote = await request(active, "GET");
       if (connection !== active || storage.getItem(lockedKey) !== raw) return;
       const decision = tradeSyncDecision(record, remote);
-      if (decision === "read" && remote.state !== null) {
-        if (record.version !== remote.version || !same(record.local, remote.state)) setSynced(lockedKey, remote, record);
-        else { conflict = null; status = "Trades synced across devices."; }
+      if (decision === "read") {
+        if (remote.state === null) {
+          conflict = null;
+          status = record.version === 0 ? "No trades to sync yet." : "The shared ledger is unavailable. Your entries are kept here.";
+        } else if (record.version !== remote.version || !same(record.local, remote.state)) {
+          setSynced(lockedKey, remote, record);
+        } else {
+          conflict = null;
+          status = "Trades synced across devices.";
+        }
       } else if (decision === "write") {
         await write(active, lockedKey, raw, record, remote.version);
       } else if (remote.state === null) {
@@ -177,5 +174,5 @@ export function createTradeSync({ storage, fetcher, notify, confirm }) {
       return { linked: false, attached: false, busy: false, status: "Trade sync storage is unavailable on this device." };
     }
   }
-  return { snapshot, save, setConnection, enable, sync, resolve, view };
+  return { snapshot, save, setConnection, sync, resolve, view };
 }
