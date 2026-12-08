@@ -1,7 +1,8 @@
 import {
-  TRADE_STORAGE_KEY, MAX_QUANTITY, MAX_PRICE, emptyTrades, readTrades,
+  TRADE_STORAGE_KEY, MAX_QUANTITY, MAX_PRICE, emptyTrades,
   weekTotals, lifetimeProfit, savePurchase, saveSale, removeSale, startTradeWeek, resetLifetime,
 } from "./trades.js";
+import { createTradeSync } from "./trade-sync.js";
 
 const tabs = document.getElementById("turnipTabs");
 const forecast = document.getElementById("forecastPanel");
@@ -15,14 +16,14 @@ const signed = v => v > 0 ? "+" + number(v) : number(v);
 const tone = v => v < 0 ? " trade-loss" : "";
 const fieldNumber = field => field.value === "" ? NaN : field.valueAsNumber;
 let state = emptyTrades();
-let raw = null;
+let source = null;
 let loadError = "";
 let opener = null;
 
 function load() {
   try {
-    raw = localStorage.getItem(TRADE_STORAGE_KEY);
-    state = readTrades(raw);
+    source = tradeSync.snapshot();
+    state = source.state;
     loadError = "";
   } catch {
     loadError = "Trade data couldn’t be opened on this device. Nothing was overwritten.";
@@ -39,6 +40,7 @@ function selectTab(showTrades, focus = false) {
   if (showTrades) {
     load();
     render();
+    void tradeSync.sync();
   } else {
     requestAnimationFrame(() => globalThis.Chart?.getChart("priceChart")?.resize());
   }
@@ -113,12 +115,13 @@ function render(notice = "") {
       }).reverse().join("") : '<p class="trade-muted">Archived trading weeks will appear here.</p>'}
     </details>
     <section class="card trade-week-actions" aria-label="Trade settings">
-      <div><h2>Trade settings</h2><p class="trade-muted">Trades stay on this device. Forecast sharing doesn’t include them.</p></div>
+      <div><h2>Trade settings</h2><div id="tradeSyncControls"></div></div>
       <div><button type="button" data-action="archive"${current ? "" : " disabled"}>Start a new trade week</button>
         <p class="trade-muted">Archives the current week and keeps its profit.</p></div>
       <div class="trade-reset"><button type="button" class="btn-danger" data-action="reset"${state.lastId > state.lifetimeAfter ? "" : " disabled"}>Reset lifetime profit</button>
         <p class="trade-muted">Starts the lifetime total at zero. Keeps all trade entries.</p></div>
     </section>`;
+  renderTradeSync();
   if (notice) {
     const line = panel.querySelector("#tradeNotice");
     line.hidden = false;
@@ -127,7 +130,7 @@ function render(notice = "") {
 }
 
 function openDialog(title, fields, submitLabel, onSubmit, notice, { danger = false, focusCancel = false, action = null } = {}) {
-  const expected = raw;
+  const expected = source;
   dialog.innerHTML = `
     <form>
       <div class="trade-line"><h2 id="tradeDialogTitle"></h2><button type="button" data-close aria-label="Close">×</button></div>
@@ -147,27 +150,25 @@ function openDialog(title, fields, submitLabel, onSubmit, notice, { danger = fal
     const error = form.querySelector("[role=alert]");
     let saved;
     try {
-      if (localStorage.getItem(TRADE_STORAGE_KEY) !== expected) {
-        dialog.dataset.reloadOnClose = "true";
-        error.textContent = "Trades changed in another tab. Close this sheet and try again.";
-        return;
-      }
       saved = onSubmit(form);
     } catch (failure) {
       error.textContent = failure.message;
       return;
     }
     try {
-      const encoded = JSON.stringify(saved);
-      localStorage.setItem(TRADE_STORAGE_KEY, encoded);
-      raw = encoded;
-    } catch {
-      error.textContent = "Couldn’t save trades on this device. Your previous entries are unchanged.";
+      tradeSync.save(expected, saved);
+      source = tradeSync.snapshot();
+    } catch (failure) {
+      dialog.dataset.reloadOnClose = "true";
+      error.textContent = failure?.name === "QuotaExceededError"
+        ? "Couldn’t save trades on this device. Your previous entries are unchanged."
+        : failure.message;
       return;
     }
     state = saved;
     dialog.close();
     render(notice);
+    void tradeSync.sync();
     // Rendering replaces the original opener; restore focus to its equivalent.
     const target = action && panel.querySelector(`button[data-action="${action}"]:not(:disabled)`);
     (target || tradesTab).focus({ preventScroll: true });
@@ -246,6 +247,24 @@ function saleSheet(pastIndex, week, sale) {
 }
 
 panel.addEventListener("click", event => {
+  const syncButton = event.target.closest("button[data-trade-sync]");
+  if (syncButton) {
+    const action = syncButton.dataset.tradeSync;
+    if (action === "enable") void tradeSync.enable();
+    if (action === "retry") void tradeSync.sync();
+    if (action === "shared" || action === "local") void tradeSync.resolve(action === "local");
+    if (action === "backup") {
+      const backup = tradeSync.view().backup;
+      if (!backup) return;
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "turnip-trade-backup.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return;
+  }
   const button = event.target.closest("button[data-action]");
   if (!button || button.disabled || loadError) return;
   opener = button;
@@ -283,10 +302,52 @@ dialog.addEventListener("close", () => {
   if (opener?.isConnected) opener.focus({ preventScroll: true });
   opener = null;
 });
-window.addEventListener("storage", event => {
-  if ((event.key === TRADE_STORAGE_KEY || event.key === null) && !panel.hidden && !dialog.open) {
+function renderTradeSync() {
+  const wrap = panel.querySelector("#tradeSyncControls");
+  if (!wrap) return;
+  const view = tradeSync.view();
+  const signature = JSON.stringify([view.linked, view.attached, view.busy, view.conflict, Boolean(view.backup)]);
+  if (wrap.dataset.signature !== signature) {
+    wrap.dataset.signature = signature;
+    wrap.innerHTML = `<p class="trade-muted" role="status"></p>
+      ${view.linked && !view.attached ? '<button type="button" data-trade-sync="enable">Sync trades</button><p class="trade-muted">Anyone with this private sync link can view and edit shared trades. Forecast snapshots don’t include trades.</p>' : ""}
+      ${!view.linked ? '<p class="trade-muted">Create or join a private sync link from Forecast → Share to sync trades.</p>' : ""}
+      ${view.attached ? '<button type="button" data-trade-sync="retry">Check trade sync</button>' : ""}
+      ${view.conflict ? '<div class="trade-line"><button type="button" data-trade-sync="shared">Use shared trades</button><button type="button" data-trade-sync="local">Use this device’s trades</button></div>' : ""}
+      ${view.backup ? '<button type="button" data-trade-sync="backup">Download trade backup</button>' : ""}`;
+    wrap.querySelectorAll("button:not([data-trade-sync=backup])").forEach(button => { button.disabled = view.busy; });
+  }
+  const status = wrap.querySelector("[role=status]");
+  if (status.textContent !== view.status) status.textContent = view.status;
+}
+function refreshTradeSync() {
+  if (panel.hidden || dialog.open) return;
+  try {
+    const next = tradeSync.snapshot();
+    if (next.key !== source?.key || JSON.stringify(next.state) !== JSON.stringify(state) || loadError) {
+      load();
+      render();
+    } else {
+      source = next;
+      renderTradeSync();
+    }
+  } catch {
     load();
     render();
   }
+}
+const tradeSync = createTradeSync({
+  storage: localStorage, fetcher: fetch.bind(window), confirm: window.confirm.bind(window), notify: refreshTradeSync,
 });
+const connectTrades = () => window.dispatchEvent(new CustomEvent("turnip:request-forecast-link", { detail: tradeSync.setConnection }));
+window.addEventListener("turnip:forecast-link-changed", connectTrades);
+window.addEventListener("storage", event => {
+  if (event.key?.startsWith(TRADE_STORAGE_KEY) || event.key === null) refreshTradeSync();
+});
+dialog.addEventListener("close", refreshTradeSync);
+window.addEventListener("online", () => void tradeSync.sync());
+window.addEventListener("focus", () => { if (!panel.hidden) void tradeSync.sync(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !panel.hidden) void tradeSync.sync(); });
+setInterval(() => { if (!document.hidden && !panel.hidden) void tradeSync.sync(); }, 15000);
+connectTrades();
 tabs.hidden = false;

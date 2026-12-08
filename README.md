@@ -19,7 +19,7 @@ Open **Trades** to log a purchase and any number of sales at different prices. P
 
 **Start a new trade week** archives the current purchase and sales without changing lifetime profit. **Reset lifetime profit** keeps the current and past entries, but only sales recorded afterward count toward the lifetime total. **Clear forecast** does not affect trades.
 
-Trade history is saved in this browser or installed app, works offline, and is not included in private sync links or forecast snapshots. Clearing the browser’s site data removes the local trade history.
+Trades work offline. To sync, join the same private link on each device, then open **Trades → Trade settings → Sync trades** on each. The first device uploads its trade ledger after you confirm. If a shared ledger already exists, the app keeps your original device-only entries separate rather than combining possibly duplicated trades. If two connected devices edit before syncing, choose which version to use; the other version can be downloaded as a backup. Forecast snapshots do not include trades. Anyone with the private link can view and edit a shared trade ledger. Clearing the forecast does not clear shared trades.
 
 Run `node --test tests/*.test.mjs` for the frontend logic tests.
 
@@ -34,7 +34,8 @@ Deploy the separate Cloudflare Worker and D1 database from `worker/`:
 1. Use Node 22.12 or newer, run `npm install`, and run `npx wrangler login` if this machine is not already authenticated.
 2. The D1 database ID is already in `wrangler.jsonc`. For a different Cloudflare account, create a database with `npx wrangler d1 create turnip-trader-sync` and replace that ID.
 3. For a new database, run `npx wrangler d1 execute turnip-trader-sync --remote --file=schema.sql`.
-4. Confirm `ALLOWED_ORIGINS` includes the exact GitHub Pages origin, then run `npx wrangler deploy`.
-5. Run `npm test`, open the hosted site, create a private link, and open it on another device.
+4. On existing databases run `npx wrangler d1 execute turnip-trader-sync --remote --file=trades-schema.sql` before deploying the updated Worker.
+5. Confirm `ALLOWED_ORIGINS` includes the exact GitHub Pages origin, then run `npx wrangler deploy`.
+6. Run `npm test`, open the hosted site, create a private link, and open it on another device.
 
 The Worker uses conditional D1 updates to reject stale saves. The browser merges changes to different fields and asks when both devices changed the same field. A manual reset is shared with all linked devices. Offline edits stay in local storage and retry when the connection returns.

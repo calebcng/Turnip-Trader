@@ -1424,12 +1424,16 @@ function updateSyncControls(){
   document.getElementById("syncBtn").textContent = sync ? "🔄 Copy private sync link" : "🔄 Create private sync link";
   document.getElementById("leaveSyncBtn").hidden = !sync;
   document.getElementById("joinSyncBtn").hidden = Boolean(sync);
+  window.dispatchEvent(new Event("turnip:forecast-link-changed"));
 }
 function persistSync(){
   if(!sync) return;
   sync.localState = copyState(state);
   try{ localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(sync)); }catch(e){}
 }
+window.addEventListener("turnip:request-forecast-link", event => {
+  event.detail(sync ? { id: sync.id, secret: sync.secret, endpoint: SYNC_ENDPOINT } : null);
+});
 function readStoredSync(){
   try{
     const saved = JSON.parse(localStorage.getItem(SYNC_STORAGE_KEY) || "null");
